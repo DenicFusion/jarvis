@@ -7,8 +7,6 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.hardware.camera2.CameraCharacteristics
-import android.hardware.camera2.CameraManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
@@ -30,6 +28,7 @@ class JarvisService : Service() {
     private lateinit var wakeLock: PowerManager.WakeLock
     private var recognizer: SpeechRecognizer? = null
     private var listener: Thread? = null
+    private val commands by lazy { Commands(this) }
     @Volatile private var listening = false
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -121,7 +120,7 @@ class JarvisService : Service() {
         speech.setRecognitionListener(object : RecognitionListener {
             override fun onResults(results: Bundle) {
                 val heard = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                handle(heard?.firstOrNull().orEmpty().lowercase())
+                say(commands.run(heard?.firstOrNull().orEmpty()))
             }
             override fun onError(error: Int) = say("I didn't catch that. Error $error.")
             override fun onReadyForSpeech(params: Bundle?) {}
@@ -136,30 +135,6 @@ class JarvisService : Service() {
             Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                     RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))
-    }
-
-    private fun handle(command: String) {
-        val light = listOf("flashlight", "flash light", "torch").any { it in command }
-        val words = command.split(" ")
-        when {
-            light && "off" in words -> torch(false)
-            light && "on" in words -> torch(true)
-            else -> say("I heard: $command. I can't do that yet.")
-        }
-    }
-
-    private fun torch(on: Boolean) {
-        try {
-            val cameras = getSystemService(CameraManager::class.java)
-            val id = cameras.cameraIdList.first {
-                cameras.getCameraCharacteristics(it)
-                    .get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
-            }
-            cameras.setTorchMode(id, on)
-            say(if (on) "Flashlight on" else "Flashlight off")
-        } catch (e: Exception) {
-            say("I couldn't use the flashlight")
-        }
     }
 
     override fun onDestroy() {

@@ -19,6 +19,7 @@ import android.widget.TextView
 class MainActivity : Activity() {
     private val gold = Color.parseColor("#D4AF37")
     private lateinit var status: TextView
+    private var asked = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -49,6 +50,10 @@ class MainActivity : Activity() {
                 status.text = "Stopped"
             })
             addView(button("Allow background running") { allowBackground() })
+            addView(button("Allow opening apps") {
+                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:$packageName")))
+            })
         })
     }
 
@@ -59,12 +64,15 @@ class MainActivity : Activity() {
     }
 
     private fun start() {
-        val wanted = mutableListOf(Manifest.permission.RECORD_AUDIO)
+        val wanted = mutableListOf(Manifest.permission.RECORD_AUDIO,
+            Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE)
         if (Build.VERSION.SDK_INT >= 33) wanted.add(Manifest.permission.POST_NOTIFICATIONS)
         val missing = wanted.filter {
             checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
         }
-        if (missing.isNotEmpty()) {
+        val noMic = Manifest.permission.RECORD_AUDIO in missing
+        if (missing.isNotEmpty() && (noMic || !asked)) {
+            asked = true
             requestPermissions(missing.toTypedArray(), 1)
             status.text = "Allow the permissions, then tap Start again"
             return
