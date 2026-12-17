@@ -1,6 +1,7 @@
 package com.fx.jarvis
 
 import android.Manifest
+import android.app.SearchManager
 import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.content.Intent
@@ -16,6 +17,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.AlarmClock
 import android.provider.ContactsContract
+import android.provider.MediaStore
 import android.provider.Settings
 import android.telecom.TelecomManager
 import android.view.KeyEvent
@@ -28,7 +30,7 @@ class Commands(private val context: Context, private val clearScreen: () -> Unit
     private val main = Handler(Looper.getMainLooper())
 
     fun run(spoken: String): String = try {
-        handle(spoken.trim())
+        handle(spoken.replace(Regex("[\\s\\u00A0-]+"), " ").trim())
     } catch (e: Exception) {
         "Sorry, that didn't work"
     }
@@ -41,12 +43,15 @@ class Commands(private val context: Context, private val clearScreen: () -> Unit
         fun has(vararg words: String) = words.any { match("\\b$it\\b", lower) != null }
 
         if (match("^(?:please )?lock (?:my |the )?(?:phone|screen)", text) != null) return lock()
-        if (has("screenshot", "screen shot")) return screenshot()
         match("^(?:send (?:a )?)?whatsapp (?:message )?(?:to )?(.+?) (?:saying|that says) (.+)$", text)
             ?.let { return message(it.groupValues[1], it.groupValues[2], true) }
         match("^(?:send (?:a )?)?(?:text|sms|message) (?:message )?(?:to )?(.+?) (?:saying|that says) (.+)$", text)
             ?.let { return message(it.groupValues[1], it.groupValues[2], false) }
         match("^(?:please )?call (.+)$", text)?.let { return call(it.groupValues[1]) }
+        if (has("screenshot", "screen shot")) return screenshot()
+        match("^(?:please )?play (.+?) (?:on|from|in) spotify$", text)
+            ?.let { return spotify(it.groupValues[1]) }
+        if (has("selfie", "take a picture", "take a photo", "camera")) return camera(has("selfie"))
         if (has("flashlight", "flash light", "flashlights", "flash", "torch", "torchlight", "torch light")) {
             return torch(!has("off", "of"))
         }
@@ -95,6 +100,22 @@ class Commands(private val context: Context, private val clearScreen: () -> Unit
             }, 500)
         }, 2000)
         return "Taking a screenshot"
+    }
+
+    private fun spotify(song: String): String {
+        val intent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH)
+            .setPackage("com.spotify.music")
+            .putExtra(SearchManager.QUERY, song)
+        return open(intent, "Playing $song on Spotify")
+    }
+
+    private fun camera(front: Boolean): String {
+        val intent = Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
+        if (front) {
+            intent.putExtra("android.intent.extras.CAMERA_FACING", 1)
+                .putExtra("android.intent.extra.USE_FRONT_CAMERA", true)
+        }
+        return open(intent, "Camera is open. Tap the shutter.")
     }
 
     private fun granted(permission: String) =

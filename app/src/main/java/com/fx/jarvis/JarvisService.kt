@@ -32,6 +32,8 @@ class JarvisService : Service() {
     private val commands by lazy { Commands(this) { bubble.blink() } }
     private val bubble by lazy { Bubble(this) { endConversation() } }
     private var talkUntil = 0L
+    private val brain by lazy { Brain(this) }
+    private var turn = 0
     @Volatile private var listening = false
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -98,7 +100,7 @@ class JarvisService : Service() {
                             check(n > 0) { "Microphone read failed ($n)" }
                             filled += n
                         }
-                        heard = wake.process(chunk) > 0.5f
+                        heard = wake.process(chunk) > 0.35f
                     }
                 } finally {
                     mic.release()
@@ -123,6 +125,7 @@ class JarvisService : Service() {
     /** Tapping the bubble closes it and goes back to waiting for "Hey Jarvis". */
     private fun endConversation() {
         talkUntil = 0
+        turn++
         recognizer?.destroy()
         recognizer = null
         tts.stop()
@@ -141,6 +144,25 @@ class JarvisService : Service() {
             return
         }
         val reply = commands.run(text)
+        if (!reply.startsWith("I heard") || brain.key.isEmpty()) {
+            finishTurn(reply)
+            return
+        }
+        bubble.show("Thinking...")
+        val mine = ++turn
+        Thread {
+            val answer = brain.think(text)
+            main.post {
+                // The user may have closed the bubble or stopped Jarvis meanwhile.
+                if (mine != turn) return@post
+                val done = if (answer.command.isBlank()) answer.say else commands.run(answer.command)
+                keepTalking()
+                finishTurn(done)
+            }
+        }.start()
+    }
+
+    private fun finishTurn(reply: String) {
         // Calls, music and locking must not be followed by an open microphone.
         if (listOf("Calling", "Locking", "Playing", "Next song", "Previous song")
                 .any { reply.startsWith(it) }) {
@@ -196,6 +218,7 @@ class JarvisService : Service() {
     }
 
     override fun onDestroy() {
+        turn++
         listening = false
         listener?.join(500)
         main.removeCallbacksAndMessages(null)

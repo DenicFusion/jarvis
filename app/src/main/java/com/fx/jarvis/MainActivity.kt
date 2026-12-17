@@ -12,7 +12,10 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import android.view.Gravity
+import android.text.InputType
 import android.widget.Button
+import android.widget.EditText
+import android.widget.ScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 
@@ -37,7 +40,20 @@ class MainActivity : Activity() {
             letterSpacing = 0.3f
             gravity = Gravity.CENTER
         }
-        setContentView(LinearLayout(this).apply {
+        val brain = Brain(this)
+        val keyBox = EditText(this).apply {
+            hint = "Paste Gemini API key here"
+            setHintTextColor(Color.GRAY)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val version = TextView(this).apply {
+            text = "Version " + packageManager.getPackageInfo(packageName, 0).versionName
+            setTextColor(Color.GRAY)
+            gravity = Gravity.CENTER
+        }
+        val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setBackgroundColor(Color.parseColor("#0B0B0D"))
@@ -50,6 +66,15 @@ class MainActivity : Activity() {
                 status.text = "Stopped"
             })
             addView(button("Allow background running") { allowBackground() })
+            addView(keyBox)
+            addView(button("Save AI key") {
+                val typed = keyBox.text.toString().trim()
+                if (typed.isNotEmpty()) {
+                    brain.key = typed
+                    keyBox.setText("")
+                    status.text = "AI brain key saved"
+                }
+            })
             addView(button("Allow screen lock") {
                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             })
@@ -57,6 +82,12 @@ class MainActivity : Activity() {
                 startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                     Uri.parse("package:$packageName")))
             })
+            addView(version)
+        }
+        setContentView(ScrollView(this).apply {
+            isFillViewport = true
+            setBackgroundColor(Color.parseColor("#0B0B0D"))
+            addView(page)
         })
     }
 
