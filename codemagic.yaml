@@ -1,0 +1,21 @@
+workflows:
+  jarvis-apk:
+    name: Jarvis APK
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      java: 17
+    scripts:
+      - name: Download wake word models
+        script: |
+          mkdir -p app/src/main/assets
+          for f in melspectrogram embedding_model hey_jarvis_v0.1; do
+            curl -fL --retry 3 -o app/src/main/assets/$f.onnx \
+              https://github.com/dscripka/openWakeWord/releases/download/v0.5.1/$f.onnx
+          done
+      - name: Build APK
+        script: |
+          echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
+          ./gradlew assembleDebug --no-daemon
+    artifacts:
+      - app/build/outputs/apk/debug/*.apk

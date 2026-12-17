@@ -2,3 +2,4 @@
 build/
 app/build/
 app/src/main/assets/*.onnx
+local.properties
