@@ -20,15 +20,23 @@ import android.widget.TextView
 import kotlin.math.sin
 
 /** The floating Jarvis orb. All calls must come from the main thread. */
-class Bubble(private val context: Context) {
+class Bubble(private val context: Context, private val onDismiss: () -> Unit) {
+    private var hiddenUntil = 0L
     private var root: View? = null
     private var label: TextView? = null
     private var orb: Orb? = null
     private var manager: WindowManager? = null
 
     fun show(text: String) {
+        if (SystemClock.uptimeMillis() < hiddenUntil) return
         if (root == null) attach()
         label?.text = text
+    }
+
+    /** Gets out of the way so it is not in a screenshot. */
+    fun blink() {
+        hiddenUntil = SystemClock.uptimeMillis() + 1500
+        hide()
     }
 
     fun level(rms: Float) {
@@ -75,12 +83,13 @@ class Bubble(private val context: Context) {
             }
             addView(newOrb, LinearLayout.LayoutParams(dp(150), dp(150)))
             addView(newLabel)
-            setOnClickListener { hide() }
+            setOnClickListener { hide(); onDismiss() }
         }
         val params = WindowManager.LayoutParams(
             dp(300), WindowManager.LayoutParams.WRAP_CONTENT, type,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL

@@ -1,4 +1,4 @@
 <resources>
     <string name="app_name">Jarvis</string>
-    <string name="access_description">Lets Jarvis lock your screen and show its bubble over the lock screen. It does not read your screen.</string>
+    <string name="access_description">Lets Jarvis lock your screen, take screenshots and show its bubble over the lock screen. It does not read your screen.</string>
 </resources>

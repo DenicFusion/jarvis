@@ -24,7 +24,7 @@ import java.util.Date
 import java.util.Locale
 
 /** Turns a spoken sentence into a phone action and returns what Jarvis should say. */
-class Commands(private val context: Context) {
+class Commands(private val context: Context, private val clearScreen: () -> Unit) {
     private val main = Handler(Looper.getMainLooper())
 
     fun run(spoken: String): String = try {
@@ -41,14 +41,14 @@ class Commands(private val context: Context) {
         fun has(vararg words: String) = words.any { match("\\b$it\\b", lower) != null }
 
         if (match("^(?:please )?lock (?:my |the )?(?:phone|screen)", text) != null) return lock()
+        if (has("screenshot", "screen shot")) return screenshot()
         match("^(?:send (?:a )?)?whatsapp (?:message )?(?:to )?(.+?) (?:saying|that says) (.+)$", text)
             ?.let { return message(it.groupValues[1], it.groupValues[2], true) }
         match("^(?:send (?:a )?)?(?:text|sms|message) (?:message )?(?:to )?(.+?) (?:saying|that says) (.+)$", text)
             ?.let { return message(it.groupValues[1], it.groupValues[2], false) }
         match("^(?:please )?call (.+)$", text)?.let { return call(it.groupValues[1]) }
-        if (has("flashlight", "flash light", "torch")) {
-            if (has("off")) return torch(false)
-            if (has("on")) return torch(true)
+        if (has("flashlight", "flash light", "flashlights", "flash", "torch", "torchlight", "torch light")) {
+            return torch(!has("off", "of"))
         }
         if (has("alarm")) return alarm(lower)
         match("^(?:please )?(?:open|launch) (.+)$", text)?.let { return openApp(it.groupValues[1]) }
@@ -81,6 +81,20 @@ class Commands(private val context: Context) {
             access.performGlobalAction(AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN)
         }, 1500)
         return "Locking your phone"
+    }
+
+    private fun screenshot(): String {
+        val access = JarvisAccess.instance
+        if (access == null || Build.VERSION.SDK_INT < 28) {
+            return "Open Jarvis and turn on Jarvis in Accessibility first"
+        }
+        main.postDelayed({
+            clearScreen()
+            main.postDelayed({
+                access.performGlobalAction(AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT)
+            }, 500)
+        }, 2000)
+        return "Taking a screenshot"
     }
 
     private fun granted(permission: String) =

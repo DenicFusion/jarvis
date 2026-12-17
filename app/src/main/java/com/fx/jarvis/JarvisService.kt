@@ -16,6 +16,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -28,8 +29,9 @@ class JarvisService : Service() {
     private lateinit var wakeLock: PowerManager.WakeLock
     private var recognizer: SpeechRecognizer? = null
     private var listener: Thread? = null
-    private val commands by lazy { Commands(this) }
-    private val bubble by lazy { Bubble(this) }
+    private val commands by lazy { Commands(this) { bubble.blink() } }
+    private val bubble by lazy { Bubble(this) { endConversation() } }
+    private var talkUntil = 0L
     @Volatile private var listening = false
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -47,7 +49,7 @@ class JarvisService : Service() {
             override fun onError(id: String?) = next(id)
             override fun onDone(id: String?) = next(id)
             private fun next(id: String?) {
-                main.post { if (id == ASK) hearCommand() else startWakeListening() }
+                main.post { proceed(id) }
             }
         })
         startWakeListening()
@@ -101,16 +103,58 @@ class JarvisService : Service() {
                 } finally {
                     mic.release()
                 }
-                if (heard && listening) main.post { listening = false; bubble.show("Yes?"); say("Yes?", ASK) }
+                if (heard && listening) main.post { listening = false; keepTalking(); bubble.show("Yes?"); say("Yes?", ASK) }
             } catch (e: Exception) {
                 main.post { listening = false; startInForeground("Error: ${e.message}") }
             }
         }.also { it.start() }
     }
 
+    /** After speaking, keep listening until the bubble has been quiet for a while. */
+    private fun proceed(id: String?) {
+        if (id == ASK || SystemClock.elapsedRealtime() < talkUntil) hearCommand()
+        else startWakeListening()
+    }
+
+    private fun keepTalking() {
+        talkUntil = SystemClock.elapsedRealtime() + FOLLOW_UP_MS
+    }
+
+    /** Tapping the bubble closes it and goes back to waiting for "Hey Jarvis". */
+    private fun endConversation() {
+        talkUntil = 0
+        recognizer?.destroy()
+        recognizer = null
+        tts.stop()
+        main.removeCallbacks(retry)
+        startWakeListening()
+    }
+
+    private val retry = Runnable { proceed(DONE) }
+
+    private fun heard(text: String) {
+        if (Regex("\\b(stop listening|that's all|that is all|goodbye|bye|never ?mind)\\b",
+                RegexOption.IGNORE_CASE).containsMatchIn(text)) {
+            talkUntil = 0
+            bubble.show("Okay")
+            say("Okay")
+            return
+        }
+        val reply = commands.run(text)
+        // Calls, music and locking must not be followed by an open microphone.
+        if (listOf("Calling", "Locking", "Playing", "Next song", "Previous song")
+                .any { reply.startsWith(it) }) {
+            talkUntil = 0
+        } else if (!reply.startsWith("I heard")) {
+            keepTalking()
+        }
+        bubble.show(reply)
+        say(reply)
+    }
+
     private fun say(text: String, id: String = DONE) {
         if (tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.ERROR) {
-            if (id == ASK) hearCommand() else startWakeListening()
+            proceed(id)
         }
     }
 
@@ -122,14 +166,20 @@ class JarvisService : Service() {
         recognizer = speech
         speech.setRecognitionListener(object : RecognitionListener {
             override fun onResults(results: Bundle) {
-                val heard = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                val reply = commands.run(heard?.firstOrNull().orEmpty())
-                bubble.show(reply)
-                say(reply)
+                val words = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                heard(words?.firstOrNull().orEmpty())
             }
             override fun onError(error: Int) {
-                bubble.show("I didn't catch that")
-                say("I didn't catch that. Error $error.")
+                val quiet = error == SpeechRecognizer.ERROR_NO_MATCH ||
+                    error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
+                    error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
+                if (quiet) {
+                    main.postDelayed(retry, 400)
+                } else {
+                    talkUntil = 0
+                    bubble.show("I didn't catch that")
+                    say("I didn't catch that. Error $error.")
+                }
             }
             override fun onReadyForSpeech(params: Bundle?) {}
             override fun onBeginningOfSpeech() {}
@@ -160,5 +210,6 @@ class JarvisService : Service() {
     private companion object {
         const val ASK = "ask"
         const val DONE = "done"
+        const val FOLLOW_UP_MS = 45_000L
     }
 }
