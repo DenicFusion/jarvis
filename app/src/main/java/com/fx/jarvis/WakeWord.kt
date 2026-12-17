@@ -7,7 +7,7 @@ import android.content.Context
 import java.nio.FloatBuffer
 
 /** openWakeWord pipeline: audio -> mel spectrogram -> embedding -> "hey jarvis" score. */
-class WakeWord(context: Context) {
+class WakeWord(private val context: Context) {
     private val env = OrtEnvironment.getEnvironment()
     private fun load(name: String) = env.createSession(context.assets.open(name).readBytes())
     private val melModel = load("melspectrogram.onnx")
