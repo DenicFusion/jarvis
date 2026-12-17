@@ -29,6 +29,7 @@ class JarvisService : Service() {
     private var recognizer: SpeechRecognizer? = null
     private var listener: Thread? = null
     private val commands by lazy { Commands(this) }
+    private val bubble by lazy { Bubble(this) }
     @Volatile private var listening = false
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -73,6 +74,7 @@ class JarvisService : Service() {
     private fun startWakeListening() {
         if (listening) return
         listening = true
+        bubble.hide()
         startInForeground("Say \"Hey Jarvis\"")
         listener = Thread {
             try {
@@ -99,7 +101,7 @@ class JarvisService : Service() {
                 } finally {
                     mic.release()
                 }
-                if (heard && listening) main.post { listening = false; say("Yes?", ASK) }
+                if (heard && listening) main.post { listening = false; bubble.show("Yes?"); say("Yes?", ASK) }
             } catch (e: Exception) {
                 main.post { listening = false; startInForeground("Error: ${e.message}") }
             }
@@ -114,18 +116,24 @@ class JarvisService : Service() {
 
     private fun hearCommand() {
         startInForeground("Listening for your command")
+        bubble.show("Listening...")
         recognizer?.destroy()
         val speech = SpeechRecognizer.createSpeechRecognizer(this)
         recognizer = speech
         speech.setRecognitionListener(object : RecognitionListener {
             override fun onResults(results: Bundle) {
                 val heard = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                say(commands.run(heard?.firstOrNull().orEmpty()))
+                val reply = commands.run(heard?.firstOrNull().orEmpty())
+                bubble.show(reply)
+                say(reply)
             }
-            override fun onError(error: Int) = say("I didn't catch that. Error $error.")
+            override fun onError(error: Int) {
+                bubble.show("I didn't catch that")
+                say("I didn't catch that. Error $error.")
+            }
             override fun onReadyForSpeech(params: Bundle?) {}
             override fun onBeginningOfSpeech() {}
-            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onRmsChanged(rmsdB: Float) = bubble.level(rmsdB)
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEndOfSpeech() {}
             override fun onPartialResults(partial: Bundle?) {}
@@ -142,6 +150,7 @@ class JarvisService : Service() {
         listener?.join(500)
         main.removeCallbacksAndMessages(null)
         recognizer?.destroy()
+        bubble.hide()
         tts.setOnUtteranceProgressListener(null)
         tts.shutdown()
         if (wakeLock.isHeld) wakeLock.release()

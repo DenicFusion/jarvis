@@ -1,6 +1,7 @@
 package com.fx.jarvis
 
 import android.Manifest
+import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -9,6 +10,7 @@ import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.net.Uri
 import android.os.BatteryManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -38,6 +40,7 @@ class Commands(private val context: Context) {
         val lower = text.lowercase()
         fun has(vararg words: String) = words.any { match("\\b$it\\b", lower) != null }
 
+        if (match("^(?:please )?lock (?:my |the )?(?:phone|screen)", text) != null) return lock()
         match("^(?:send (?:a )?)?whatsapp (?:message )?(?:to )?(.+?) (?:saying|that says) (.+)$", text)
             ?.let { return message(it.groupValues[1], it.groupValues[2], true) }
         match("^(?:send (?:a )?)?(?:text|sms|message) (?:message )?(?:to )?(.+?) (?:saying|that says) (.+)$", text)
@@ -67,6 +70,17 @@ class Commands(private val context: Context) {
         if (has("time")) return "It is " + SimpleDateFormat("h:mm a", Locale.US).format(Date())
         if (has("date", "what day")) return "Today is " + SimpleDateFormat("EEEE, d MMMM", Locale.US).format(Date())
         return "I heard: $text. I can't do that yet."
+    }
+
+    private fun lock(): String {
+        val access = JarvisAccess.instance
+        if (access == null || Build.VERSION.SDK_INT < 28) {
+            return "Open Jarvis and turn on Jarvis in Accessibility first"
+        }
+        main.postDelayed({
+            access.performGlobalAction(AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN)
+        }, 1500)
+        return "Locking your phone"
     }
 
     private fun granted(permission: String) =

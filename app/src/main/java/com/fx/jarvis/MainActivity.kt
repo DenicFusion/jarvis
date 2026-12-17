@@ -50,6 +50,9 @@ class MainActivity : Activity() {
                 status.text = "Stopped"
             })
             addView(button("Allow background running") { allowBackground() })
+            addView(button("Allow screen lock") {
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            })
             addView(button("Allow opening apps") {
                 startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                     Uri.parse("package:$packageName")))
