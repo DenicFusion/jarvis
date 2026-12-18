@@ -42,7 +42,7 @@ class MainActivity : Activity() {
         }
         val brain = Brain(this)
         val keyBox = EditText(this).apply {
-            hint = "Paste Gemini API key here"
+            hint = "Paste Groq API key here"
             setHintTextColor(Color.GRAY)
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
@@ -91,12 +91,12 @@ class MainActivity : Activity() {
                 status.text = if (brain.dfxReady) "DFX connected" else "Enter the DFX address and key"
             })
             addView(keyBox)
-            addView(button("Save AI key") {
+            addView(button("Save Groq key") {
                 val typed = keyBox.text.toString().trim()
                 if (typed.isNotEmpty()) {
                     brain.key = typed
                     keyBox.setText("")
-                    status.text = "AI brain key saved"
+                    status.text = "Groq key saved"
                 }
             })
             addView(button("Allow screen lock") {
