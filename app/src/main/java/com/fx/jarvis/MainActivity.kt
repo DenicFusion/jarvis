@@ -1,127 +1,83 @@
 package com.fx.jarvis
 
 import android.Manifest
-import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.PowerManager
-import android.provider.Settings
 import android.view.Gravity
-import android.text.InputType
-import android.widget.Button
-import android.widget.EditText
-import android.widget.ScrollView
+import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 
 class MainActivity : Activity() {
-    private val gold = Color.parseColor("#D4AF37")
     private lateinit var status: TextView
+    private lateinit var orbHolder: FrameLayout
+    private lateinit var brain: Brain
     private var asked = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        status = TextView(this).apply {
-            text = "Tap Start, then say \"Hey Jarvis\""
+        brain = Brain(this)
+        val c = this
+        status = TextView(c).apply {
             setTextColor(Color.LTGRAY)
             gravity = Gravity.CENTER
-            textSize = 16f
-            setPadding(0, 32, 0, 64)
+            textSize = 15f
+            setPadding(0, Ui.dp(c, 8), 0, Ui.dp(c, 24))
         }
-        val title = TextView(this).apply {
+        val title = TextView(c).apply {
             text = "JARVIS"
-            setTextColor(gold)
-            textSize = 40f
+            setTextColor(Ui.gold)
+            textSize = 34f
             letterSpacing = 0.3f
             gravity = Gravity.CENTER
         }
-        val brain = Brain(this)
-        val keyBox = EditText(this).apply {
-            hint = "Paste Groq API key here"
-            setHintTextColor(Color.GRAY)
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-        }
-        val dfxUrlBox = EditText(this).apply {
-            hint = "DFX address, e.g. https://dfx-livid.vercel.app"
-            setHintTextColor(Color.GRAY)
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            setText(brain.dfxUrl)
-        }
-        val dfxKeyBox = EditText(this).apply {
-            hint = if (brain.dfxKey.isEmpty()) "Paste DFX key here" else "DFX key saved (paste to replace)"
-            setHintTextColor(Color.GRAY)
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-        }
-        val version = TextView(this).apply {
-            text = "Version " + packageManager.getPackageInfo(packageName, 0).versionName
-            setTextColor(Color.GRAY)
-            gravity = Gravity.CENTER
-        }
-        val page = LinearLayout(this).apply {
+        orbHolder = FrameLayout(c)
+        val page = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setBackgroundColor(Color.parseColor("#0B0B0D"))
-            setPadding(64, 64, 64, 64)
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(Ui.dp(c, 24), Ui.dp(c, 48), Ui.dp(c, 24), Ui.dp(c, 32))
             addView(title)
-            addView(status)
-            addView(button("Start") { start() })
-            addView(button("Stop") {
-                stopService(Intent(context, JarvisService::class.java))
+            addView(orbHolder, LinearLayout.LayoutParams(Ui.dp(c, 220), Ui.dp(c, 220)).apply {
+                topMargin = Ui.dp(c, 24); gravity = Gravity.CENTER_HORIZONTAL
+            })
+            addView(status, Ui.params(c, 8))
+            addView(Ui.button(c, "Start", primary = true) { start() }, Ui.params(c, 8))
+            addView(Ui.button(c, "Stop") {
+                stopService(Intent(c, JarvisService::class.java))
                 status.text = "Stopped"
-            })
-            addView(button("Allow background running") { allowBackground() })
-            addView(dfxUrlBox)
-            addView(dfxKeyBox)
-            addView(button("Save DFX connection") {
-                val url = dfxUrlBox.text.toString().trim()
-                val typed = dfxKeyBox.text.toString().trim()
-                if (url.isNotEmpty()) brain.dfxUrl = url
-                if (typed.isNotEmpty()) { brain.dfxKey = typed; dfxKeyBox.setText("") }
-                status.text = if (brain.dfxReady) "DFX connected" else "Enter the DFX address and key"
-            })
-            addView(keyBox)
-            addView(button("Save Groq key") {
-                val typed = keyBox.text.toString().trim()
-                if (typed.isNotEmpty()) {
-                    brain.key = typed
-                    keyBox.setText("")
-                    status.text = "Groq key saved"
-                }
-            })
-            addView(button("Allow screen lock") {
-                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            })
-            addView(button("Allow opening apps") {
-                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.parse("package:$packageName")))
-            })
-            addView(version)
+            }, Ui.params(c, 10))
+            addView(Ui.button(c, "Settings") {
+                startActivity(Intent(c, SettingsActivity::class.java))
+            }, Ui.params(c, 10))
         }
-        setContentView(ScrollView(this).apply {
+        setContentView(ScrollView(c).apply {
             isFillViewport = true
-            setBackgroundColor(Color.parseColor("#0B0B0D"))
+            setBackgroundColor(Color.parseColor(Ui.BACKGROUND))
             addView(page)
         })
     }
 
-    private fun button(label: String, action: () -> Unit) = Button(this).apply {
-        text = label
-        setTextColor(gold)
-        setOnClickListener { action() }
+    override fun onResume() {
+        super.onResume()
+        // Settings may have changed the orb style or the DFX connection.
+        orbHolder.removeAllViews()
+        val orb = OrbStyle.saved(this).create(this).apply { demo = true }
+        orbHolder.addView(orb, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        status.text = if (brain.ready) "Tap Start, then say \"Hey Jarvis\""
+        else "Open Settings to connect DFX"
     }
 
     private fun start() {
+        if (!brain.ready) {
+            status.text = "Open Settings to connect DFX first"
+            return
+        }
         val wanted = mutableListOf(Manifest.permission.RECORD_AUDIO,
             Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE)
         if (Build.VERSION.SDK_INT >= 33) wanted.add(Manifest.permission.POST_NOTIFICATIONS)
@@ -137,15 +93,5 @@ class MainActivity : Activity() {
         }
         startForegroundService(Intent(this, JarvisService::class.java))
         status.text = "Listening. Say \"Hey Jarvis\""
-    }
-
-    @SuppressLint("BatteryLife")
-    private fun allowBackground() {
-        if (getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)) {
-            status.text = "Background running is already allowed"
-        } else {
-            startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                Uri.parse("package:$packageName")))
-        }
     }
 }

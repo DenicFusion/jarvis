@@ -30,6 +30,7 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <activity android:name=".SettingsActivity" android:exported="false"/>
         <service android:name=".JarvisService" android:exported="false"
             android:foregroundServiceType="microphone"/>
         <service android:name=".JarvisAccess" android:exported="true"

@@ -24,7 +24,7 @@ class Bubble(private val context: Context, private val onDismiss: () -> Unit) {
     private var hiddenUntil = 0L
     private var root: View? = null
     private var label: TextView? = null
-    private var orb: Orb? = null
+    private var orb: OrbView? = null
     private var manager: WindowManager? = null
 
     fun show(text: String) {
@@ -65,9 +65,10 @@ class Bubble(private val context: Context, private val onDismiss: () -> Unit) {
             PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
             "jarvis:bubble").acquire(8000)
 
-        val newOrb = Orb(host)
+        val style = OrbStyle.saved(context)
+        val newOrb = style.create(host)
         val newLabel = TextView(host).apply {
-            setTextColor(Color.parseColor("#F5E6B3"))
+            setTextColor(Color.parseColor("#F2F2F7"))
             textSize = 16f
             gravity = Gravity.CENTER
             maxLines = 3
@@ -79,7 +80,7 @@ class Bubble(private val context: Context, private val onDismiss: () -> Unit) {
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#F20B0B0D"))
                 cornerRadius = dp(28).toFloat()
-                setStroke(dp(1), Color.parseColor("#D4AF37"))
+                setStroke(dp(1), style.accent)
             }
             addView(newOrb, LinearLayout.LayoutParams(dp(150), dp(150)))
             addView(newLabel)
@@ -102,44 +103,6 @@ class Bubble(private val context: Context, private val onDismiss: () -> Unit) {
             root = card
             label = newLabel
             orb = newOrb
-        }
-    }
-
-    /** Glowing gold core with counter-rotating arcs that swell with your voice. */
-    private class Orb(context: Context) : View(context) {
-        var target = 0f
-        private var level = 0f
-        private val gold = Color.parseColor("#D4AF37")
-        private val core = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
-        }
-        private val oval = RectF()
-
-        override fun onDraw(canvas: Canvas) {
-            val t = SystemClock.uptimeMillis() / 1000f
-            level += (target - level) * 0.2f
-            val cx = width / 2f
-            val cy = height / 2f
-            val unit = width / 2f
-            val radius = unit * (0.34f + 0.04f * sin(t * 3f) + 0.14f * level)
-
-            core.shader = RadialGradient(cx, cy, radius * 1.6f,
-                intArrayOf(Color.WHITE, gold, Color.TRANSPARENT),
-                floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
-            canvas.drawCircle(cx, cy, radius * 1.6f, core)
-
-            for (ring in 0..2) {
-                val r = unit * (0.64f + ring * 0.13f) + unit * 0.05f * level
-                oval.set(cx - r, cy - r, cx + r, cy + r)
-                line.color = gold
-                line.alpha = 255 - ring * 70
-                line.strokeWidth = unit * (0.028f - ring * 0.006f)
-                val spin = t * (90f - ring * 25f) * if (ring % 2 == 0) 1f else -1f
-                for (arc in 0..2) canvas.drawArc(oval, spin + arc * 120f, 70f - ring * 10f, false, line)
-            }
-            postInvalidateOnAnimation()
         }
     }
 }
