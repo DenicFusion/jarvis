@@ -144,7 +144,7 @@ class JarvisService : Service() {
             return
         }
         val reply = commands.run(text)
-        if (!reply.startsWith("I heard") || brain.key.isEmpty()) {
+        if (!reply.startsWith("I heard") || !brain.ready) {
             finishTurn(reply)
             return
         }

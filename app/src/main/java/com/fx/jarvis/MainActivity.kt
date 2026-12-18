@@ -48,6 +48,21 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         }
+        val dfxUrlBox = EditText(this).apply {
+            hint = "DFX address, e.g. https://dfx-livid.vercel.app"
+            setHintTextColor(Color.GRAY)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            setText(brain.dfxUrl)
+        }
+        val dfxKeyBox = EditText(this).apply {
+            hint = if (brain.dfxKey.isEmpty()) "Paste DFX key here" else "DFX key saved (paste to replace)"
+            setHintTextColor(Color.GRAY)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
         val version = TextView(this).apply {
             text = "Version " + packageManager.getPackageInfo(packageName, 0).versionName
             setTextColor(Color.GRAY)
@@ -66,6 +81,15 @@ class MainActivity : Activity() {
                 status.text = "Stopped"
             })
             addView(button("Allow background running") { allowBackground() })
+            addView(dfxUrlBox)
+            addView(dfxKeyBox)
+            addView(button("Save DFX connection") {
+                val url = dfxUrlBox.text.toString().trim()
+                val typed = dfxKeyBox.text.toString().trim()
+                if (url.isNotEmpty()) brain.dfxUrl = url
+                if (typed.isNotEmpty()) { brain.dfxKey = typed; dfxKeyBox.setText("") }
+                status.text = if (brain.dfxReady) "DFX connected" else "Enter the DFX address and key"
+            })
             addView(keyBox)
             addView(button("Save AI key") {
                 val typed = keyBox.text.toString().trim()
