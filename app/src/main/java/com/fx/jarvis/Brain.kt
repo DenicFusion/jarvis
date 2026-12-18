@@ -33,7 +33,7 @@ class Brain(context: Context) {
     /** Blocking network call; run it off the main thread. */
     fun think(spoken: String): Answer {
         val prompt = buildPrompt(spoken)
-        var problem = "no reply"
+        var problem = ""
         if (dfxReady) {
             try {
                 return askDfx(prompt)
@@ -62,21 +62,20 @@ class Brain(context: Context) {
 
     private fun thinkWithGroq(prompt: String, earlier: String): Answer {
         var problem = earlier
-        for (model in listOf("llama-3.3-70b-versatile", "llama-3.1-8b-instant")) {
+        for (model in listOf("openai/gpt-oss-120b", "openai/gpt-oss-20b")) {
             try {
                 return askGroq(model, prompt)
             } catch (e: Exception) {
-                problem = e.message ?: "no reply"
+                problem = (if (earlier.isEmpty()) "" else "$earlier. ") + "Groq: " + (e.message ?: "no reply")
             }
         }
-        return Answer("", "My online brain failed: $problem")
+        return Answer("", "My online brain failed. $problem")
     }
 
     private fun askGroq(model: String, prompt: String): Answer {
         val body = JSONObject()
             .put("model", model)
             .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", prompt)))
-            .put("response_format", JSONObject().put("type", "json_object"))
         val connection = URL("https://api.groq.com/openai/v1/chat/completions").openConnection() as HttpURLConnection
         try {
             connection.requestMethod = "POST"
