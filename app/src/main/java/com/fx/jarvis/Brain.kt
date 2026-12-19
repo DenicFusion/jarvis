@@ -55,6 +55,9 @@ class Brain(context: Context) {
             text NAME saying TEXT / open APP / set alarm for H:MM am / play SONG on spotify /
             play music / pause / next song / volume up / volume down / take a screenshot /
             take a selfie / lock my phone / battery / what time is it / what is the date
+            Speech is often misheard. The owner's businesses are Silvwears, ShipWell, Lovique
+            (may sound like "lavic", "lovic" or "love ick") and EmzzyTech. DFX is his AI system
+            that reads those businesses; for questions about them use its tools, never guess.
             Otherwise set command to "" and put a short spoken answer (at most two sentences)
             in say. If it is a phone action not in the list, say you cannot do it yet.
         """.trimIndent()

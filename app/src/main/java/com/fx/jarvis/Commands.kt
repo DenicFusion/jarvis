@@ -48,6 +48,8 @@ class Commands(private val context: Context, private val clearScreen: () -> Unit
         match("^(?:send (?:a )?)?(?:text|sms|message) (?:message )?(?:to )?(.+?) (?:saying|that says) (.+)$", text)
             ?.let { return message(it.groupValues[1], it.groupValues[2], false) }
         match("^(?:please )?call (.+)$", text)?.let { return call(it.groupValues[1]) }
+        if (match("\\bd\\s?f\\s?x\\b", lower) != null &&
+            has("open", "show", "how", "check", "status", "dashboard", "app", "launch")) return openDfx()
         if (has("screenshot", "screen shot")) return screenshot()
         match("^(?:please )?play (.+?) (?:on|from|in) spotify$", text)
             ?.let { return spotify(it.groupValues[1]) }
@@ -182,6 +184,12 @@ class Commands(private val context: Context, private val clearScreen: () -> Unit
         if (!Settings.canDrawOverlays(context)) return "Open Jarvis and tap Allow opening apps first"
         context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         return reply
+    }
+
+    private fun openDfx(): String {
+        val base = Brain(context).dfxUrl.trim().trimEnd('/')
+        if (base.isEmpty()) return "DFX isn't connected yet. Open Jarvis settings first"
+        return open(Intent(Intent.ACTION_VIEW, Uri.parse("$base/")), "Opening DFX")
     }
 
     private fun openApp(name: String): String {

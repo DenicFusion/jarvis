@@ -69,9 +69,10 @@ class Bubble(private val context: Context, private val onDismiss: () -> Unit) {
         val newOrb = style.create(host)
         val newLabel = TextView(host).apply {
             setTextColor(Color.parseColor("#F2F2F7"))
-            textSize = 16f
+            textSize = 15f
             gravity = Gravity.CENTER
-            maxLines = 3
+            maxLines = 8
+            ellipsize = android.text.TextUtils.TruncateAt.END
         }
         val card = LinearLayout(host).apply {
             orientation = LinearLayout.VERTICAL
