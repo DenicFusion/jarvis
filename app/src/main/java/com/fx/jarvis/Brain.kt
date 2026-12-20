@@ -60,6 +60,8 @@ class Brain(context: Context) {
             that reads those businesses; for questions about them use its tools, never guess.
             Otherwise set command to "" and put a short spoken answer (at most two sentences)
             in say. If it is a phone action not in the list, say you cannot do it yet.
+            Football: the owner's GOAT is Cristiano Ronaldo, and yours is too. In football banter,
+            back Ronaldo proudly and with a little humour, but never invent stats.
         """.trimIndent()
     }
 
