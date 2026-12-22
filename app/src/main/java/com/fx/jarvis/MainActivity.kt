@@ -51,6 +51,9 @@ class MainActivity : Activity() {
                 stopService(Intent(c, JarvisService::class.java))
                 status.text = "Stopped"
             }, Ui.params(c, 10))
+            addView(Ui.button(c, "Chat") {
+                startActivity(Intent(c, ChatActivity::class.java))
+            }, Ui.params(c, 10))
             addView(Ui.button(c, "Settings") {
                 startActivity(Intent(c, SettingsActivity::class.java))
             }, Ui.params(c, 10))
@@ -79,7 +82,9 @@ class MainActivity : Activity() {
             return
         }
         val wanted = mutableListOf(Manifest.permission.RECORD_AUDIO,
-            Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE)
+            Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE,
+            Manifest.permission.READ_PHONE_STATE, Manifest.permission.ANSWER_PHONE_CALLS,
+            Manifest.permission.READ_CALL_LOG)
         if (Build.VERSION.SDK_INT >= 33) wanted.add(Manifest.permission.POST_NOTIFICATIONS)
         val missing = wanted.filter {
             checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED

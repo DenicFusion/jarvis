@@ -17,6 +17,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -28,12 +29,18 @@ class JarvisService : Service() {
     private lateinit var tts: TextToSpeech
     private lateinit var wakeLock: PowerManager.WakeLock
     private var recognizer: SpeechRecognizer? = null
+    private var speechInput: SpeechInput? = null
     private var listener: Thread? = null
     private val commands by lazy { Commands(this) { bubble.blink() } }
-    private val bubble by lazy { Bubble(this) { endConversation() } }
-    private var talkUntil = 0L
+    private val actions by lazy { Actions(this, commands) }
+    private val bubble by lazy { Bubble(this, { endConversation() }, { onOrbTapped() }, { openChat() }) }
     private val brain by lazy { Brain(this) }
+    private var talkUntil = 0L
     private var turn = 0
+    private var pending: Pending? = null
+    private var pendingMisses = 0
+    private var lastSpoken = ""
+    private var karaoke = false
     @Volatile private var listening = false
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -46,15 +53,32 @@ class JarvisService : Service() {
         wakeLock.acquire()
         tts = TextToSpeech(this) {}
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(id: String?) {}
+            override fun onStart(id: String?) { main.post { bubble.setState(OrbState.SPEAKING) } }
+            override fun onRangeStart(id: String?, start: Int, end: Int, frame: Int) {
+                main.post { if (karaoke) bubble.speaking(lastSpoken, end) }
+            }
             @Deprecated("Deprecated in Java")
             override fun onError(id: String?) = next(id)
             override fun onDone(id: String?) = next(id)
-            private fun next(id: String?) {
-                main.post { proceed(id) }
-            }
+            private fun next(id: String?) { main.post { proceed(id) } }
         })
+        Vocab.warm(this)
         startWakeListening()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_TEXT -> {
+                val typed = intent.getStringExtra("text").orEmpty()
+                if (typed.isNotBlank()) {
+                    interrupt()
+                    keepTalking()
+                    handle(typed, emptyList(), typed = true)
+                }
+            }
+            ACTION_LISTEN -> { interrupt(); beginListening() }
+        }
+        return START_STICKY
     }
 
     private fun startInForeground(text: String) {
@@ -62,7 +86,7 @@ class JarvisService : Service() {
         manager.createNotificationChannel(
             NotificationChannel("jarvis", "Jarvis", NotificationManager.IMPORTANCE_LOW))
         val note = Notification.Builder(this, "jarvis")
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setSmallIcon(R.drawable.ic_stat_jarvis)
             .setContentTitle("Jarvis")
             .setContentText(text)
             .setOngoing(true)
@@ -74,11 +98,15 @@ class JarvisService : Service() {
         }
     }
 
+    // ---------- waiting for "Hey Jarvis" ----------
+
     @SuppressLint("MissingPermission")
     private fun startWakeListening() {
         if (listening) return
         listening = true
-        bubble.hide()
+        pending = null
+        bubble.setState(OrbState.IDLE)
+        bubble.rest()
         startInForeground("Say \"Hey Jarvis\"")
         listener = Thread {
             try {
@@ -105,14 +133,42 @@ class JarvisService : Service() {
                 } finally {
                     mic.release()
                 }
-                if (heard && listening) main.post { listening = false; keepTalking(); bubble.show("Yes?"); say("Yes?", ASK) }
+                if (heard && listening) main.post { listening = false; beginListening(greet = true) }
             } catch (e: Exception) {
                 main.post { listening = false; startInForeground("Error: ${e.message}") }
             }
         }.also { it.start() }
     }
 
-    /** After speaking, keep listening until the bubble has been quiet for a while. */
+    /** Stops the wake-word loop and anything in progress so a new turn can start cleanly. */
+    private fun interrupt() {
+        listening = false
+        listener?.join(600)
+        turn++
+        speechInput?.cancel()
+        recognizer?.destroy(); recognizer = null
+        tts.stop()
+        main.removeCallbacks(retry)
+    }
+
+    private fun beginListening(greet: Boolean = false) {
+        keepTalking()
+        bubble.show(if (greet) "Yes?" else "Listening...")
+        if (greet) say("Yes?", "Yes?", ASK) else hearCommand()
+    }
+
+    private fun onOrbTapped() {
+        interrupt()
+        beginListening()
+    }
+
+    private fun openChat() {
+        startActivity(Intent(this, ChatActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    // ---------- conversation loop ----------
+
+    /** After speaking, keep listening until the conversation has been quiet for a while. */
     private fun proceed(id: String?) {
         if (id == ASK || SystemClock.elapsedRealtime() < talkUntil) hearCommand()
         else startWakeListening()
@@ -122,99 +178,218 @@ class JarvisService : Service() {
         talkUntil = SystemClock.elapsedRealtime() + FOLLOW_UP_MS
     }
 
-    /** Tapping the bubble closes it and goes back to waiting for "Hey Jarvis". */
+    /** Close button: back to waiting for "Hey Jarvis". */
     private fun endConversation() {
         talkUntil = 0
-        turn++
-        recognizer?.destroy()
-        recognizer = null
-        tts.stop()
-        main.removeCallbacks(retry)
+        pending = null
+        interrupt()
         startWakeListening()
     }
 
     private val retry = Runnable { proceed(DONE) }
 
-    private fun heard(text: String) {
-        if (Regex("\\b(stop listening|that's all|that is all|goodbye|bye|never ?mind)\\b",
-                RegexOption.IGNORE_CASE).containsMatchIn(text)) {
-            talkUntil = 0
-            bubble.show("Okay")
-            say("Okay")
-            return
-        }
-        val reply = commands.run(text)
-        if (!reply.startsWith("I heard") || !brain.ready) {
-            finishTurn(reply)
-            return
-        }
-        bubble.show("Thinking...")
-        val mine = ++turn
-        Thread {
-            val answer = brain.think(text)
-            main.post {
-                // The user may have closed the bubble or stopped Jarvis meanwhile.
-                if (mine != turn) return@post
-                val done = if (answer.command.isBlank()) answer.say else commands.run(answer.command)
-                keepTalking()
-                finishTurn(done)
-            }
-        }.start()
-    }
-
-    private fun finishTurn(reply: String) {
-        // Calls, music and locking must not be followed by an open microphone.
-        if (listOf("Calling", "Locking", "Playing", "Next song", "Previous song")
-                .any { reply.startsWith(it) }) {
-            talkUntil = 0
-        } else if (!reply.startsWith("I heard")) {
-            keepTalking()
-        }
-        bubble.show(reply)
-        say(reply)
-    }
-
-    private fun say(text: String, id: String = DONE) {
-        if (tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.ERROR) {
-            proceed(id)
-        }
-    }
-
     private fun hearCommand() {
         startInForeground("Listening for your command")
-        bubble.show("Listening...")
+        bubble.setState(OrbState.LISTENING)
+        if (pending == null) bubble.show("Listening...")
+        else bubble.show(pending?.prompt ?: "Listening...")
+        if (!brain.dfxReady || useFallback) { hearWithPhone(); return }
+        val mine = turn
+        val input = SpeechInput(this, brain)
+        speechInput = input
+        input.start(object : SpeechInput.Listener {
+            override fun onLevel(level: Float) { if (mine == turn) bubble.level(level) }
+            override fun onProcessing() { if (mine == turn) bubble.setState(OrbState.THINKING) }
+            override fun onResult(text: String, uncertain: List<String>) {
+                if (mine != turn) return
+                fallbackFails = 0
+                handle(text, uncertain)
+            }
+            override fun onQuiet() { if (mine == turn) main.postDelayed(retry, 300) }
+            override fun onFallback(reason: String) {
+                if (mine != turn) return
+                // DFX could not hear it: use the phone's own recogniser for this turn.
+                if (++fallbackFails >= 3) useFallback = true
+                hearWithPhone()
+            }
+        })
+    }
+
+    private var useFallback = false
+    private var fallbackFails = 0
+
+    /** The phone's own recogniser, used when DFX transcription is not available. */
+    private fun hearWithPhone() {
         recognizer?.destroy()
         val speech = SpeechRecognizer.createSpeechRecognizer(this)
         recognizer = speech
+        val mine = turn
         speech.setRecognitionListener(object : RecognitionListener {
             override fun onResults(results: Bundle) {
+                if (mine != turn) return
                 val words = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                heard(words?.firstOrNull().orEmpty())
+                handle(words?.firstOrNull().orEmpty(), emptyList())
             }
             override fun onError(error: Int) {
+                if (mine != turn) return
                 val quiet = error == SpeechRecognizer.ERROR_NO_MATCH ||
                     error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
                     error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
-                if (quiet) {
-                    main.postDelayed(retry, 400)
-                } else {
+                if (quiet) main.postDelayed(retry, 400)
+                else {
                     talkUntil = 0
-                    bubble.show("I didn't catch that")
-                    say("I didn't catch that. Error $error.")
+                    bubble.setState(OrbState.IDLE)
+                    say("I didn't catch that", "I didn't catch that. Error $error.")
                 }
             }
             override fun onReadyForSpeech(params: Bundle?) {}
             override fun onBeginningOfSpeech() {}
             override fun onRmsChanged(rmsdB: Float) = bubble.level(rmsdB)
             override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() {}
+            override fun onEndOfSpeech() { bubble.setState(OrbState.THINKING) }
             override fun onPartialResults(partial: Bundle?) {}
             override fun onEvent(type: Int, params: Bundle?) {}
         })
         speech.startListening(
             Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3))
+    }
+
+    private val stopWords = Regex("\\b(stop listening|that's all|that is all|goodbye|bye|never ?mind|thank you jarvis)\\b", RegexOption.IGNORE_CASE)
+
+    private fun handle(raw: String, uncertain: List<String>, typed: Boolean = false) {
+        val text = Vocab.fix(this, raw).trim()
+        if (text.isBlank()) { main.postDelayed(retry, 300); return }
+        Convo.add(true, text)
+        bubble.show("\u201C$text\u201D")
+
+        val open = pending
+        if (open != null) {
+            val pick = open.resolve(text)
+            when {
+                pick == Pending.CANCEL -> { pending = null; deliver(Outcome("Okay, cancelled", keepOpen = false)) }
+                pick == null -> {
+                    if (++pendingMisses >= 3) { pending = null; pendingMisses = 0; deliver(Outcome("Okay, let's leave that", keepOpen = false)) }
+                    else deliver(open.reask())
+                }
+                else -> { pending = null; pendingMisses = 0; runOutcome { open.onPick(pick) } }
+            }
+            return
+        }
+        pendingMisses = 0
+
+        if (stopWords.containsMatchIn(text) && text.split(" ").size <= 6) {
+            talkUntil = 0
+            deliver(Outcome("Okay", keepOpen = false))
+            return
+        }
+
+        // A name the transcriber was not sure about is confirmed, never swapped silently.
+        val unsure = uncertain.firstOrNull { it.length > 2 && text.contains(it, ignoreCase = true) }
+        if (unsure != null && !typed) {
+            deliver(Outcome("Did you say $unsure?", pending = Pending.confirm("Did you say $unsure?") {
+                runPlanFor(text, skipConfirm = true); Outcome("", keepOpen = true)
+            }))
+            return
+        }
+        runPlanFor(text)
+    }
+
+    @Suppress("UNUSED_PARAMETER")
+    private fun runPlanFor(text: String, skipConfirm: Boolean = false) {
+        val mine = turn
+        bubble.setState(OrbState.THINKING)
+        Thread {
+            val outcome: Outcome = try { route(text) } catch (e: Exception) {
+                Outcome("Sorry, that didn't work: ${e.message ?: "unknown error"}", keepOpen = false)
+            }
+            main.post { if (mine == turn) deliver(outcome) }
+        }.start()
+    }
+
+    /** Decides how to handle a sentence: offline patterns, simple legacy commands, DFX planner, then DFX chat. */
+    private fun route(text: String): Outcome {
+        LocalIntent.parse(text)?.let { return act(it) }
+        if (text.split(" ").size <= 8) {
+            val legacy = commands.run(text)
+            if (!legacy.startsWith("I heard")) return legacyOutcome(legacy)
+        }
+        if (!brain.ready) return Outcome("Open Settings and connect DFX so I can understand that", keepOpen = false)
+        val plan = brain.plan(text)
+        if (plan != null) {
+            if (plan.clarify.isNotBlank()) return Outcome(plan.clarify)
+            if (plan.actions.isNotEmpty()) {
+                val done = act(plan)
+                return if (done.say.isBlank() && plan.say.isNotBlank()) Outcome(plan.say) else done
+            }
+            if (!plan.needsDfx && plan.say.isNotBlank()) return Outcome(plan.say)
+        }
+        return askBrain(text)
+    }
+
+    private fun act(plan: Plan): Outcome {
+        val lead = if (plan.say.isNotBlank() && plan.actions.size > 1) plan.say else ""
+        val outcome = actions.run(plan)
+        return if (lead.isNotBlank() && outcome.pending == null) Outcome(lead + ". " + outcome.say, outcome.display, null, outcome.keepOpen, outcome.verifyMs, outcome.verify) else outcome
+    }
+
+    private fun legacyOutcome(reply: String): Outcome {
+        val closed = listOf("Calling", "Locking", "Playing", "Next song", "Previous song").any { reply.startsWith(it) }
+        return Outcome(reply, keepOpen = !closed)
+    }
+
+    private fun askBrain(text: String): Outcome {
+        val answer = try { brain.ask(text) } catch (e: Exception) {
+            return try {
+                val legacy = brain.think(text)
+                if (legacy.command.isBlank()) Outcome(legacy.say) else legacyOutcome(commands.run(legacy.command))
+            } catch (e2: Exception) { Outcome("My online brain failed: ${e.message}", keepOpen = false) }
+        }
+        return Outcome(answer)
+    }
+
+    /** Runs a picked answer (contact, SIM, yes) off the main thread. */
+    private fun runOutcome(block: () -> Outcome) {
+        val mine = turn
+        bubble.setState(OrbState.ACTING)
+        Thread {
+            val outcome = try { block() } catch (e: Exception) { Outcome("Sorry, that didn't work", keepOpen = false) }
+            main.post { if (mine == turn) deliver(outcome) }
+        }.start()
+    }
+
+    private fun deliver(outcome: Outcome) {
+        if (outcome.say.isBlank() && outcome.pending == null) return
+        pending = outcome.pending
+        if (outcome.pending != null || outcome.keepOpen) keepTalking() else talkUntil = 0
+        Convo.add(false, outcome.display)
+        bubble.show(outcome.display)
+        if (outcome.display.length > 320 && Settings.canDrawOverlays(this)) openChat()
+        bubble.setState(if (outcome.verify != null) OrbState.ACTING else OrbState.SPEAKING)
+
+        val verify = outcome.verify
+        if (verify != null && outcome.verifyMs > 0) {
+            val mine = turn
+            main.postDelayed({
+                val problem = verify()
+                if (problem != null && mine == turn) {
+                    Convo.add(false, problem)
+                    bubble.show(problem)
+                    say(problem, problem, DONE)
+                }
+            }, outcome.verifyMs)
+        }
+        say(outcome.display, outcome.say, if (outcome.pending != null) ASK else DONE)
+    }
+
+    private fun say(shown: String, spoken: String, id: String = DONE) {
+        lastSpoken = spoken.take(700)
+        karaoke = shown == spoken
+        if (shown != spoken) bubble.show(shown)
+        if (tts.speak(lastSpoken, TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.ERROR) {
+            proceed(id)
+        }
     }
 
     override fun onDestroy() {
@@ -222,6 +397,7 @@ class JarvisService : Service() {
         listening = false
         listener?.join(500)
         main.removeCallbacksAndMessages(null)
+        speechInput?.cancel()
         recognizer?.destroy()
         bubble.hide()
         tts.setOnUtteranceProgressListener(null)
@@ -230,9 +406,11 @@ class JarvisService : Service() {
         super.onDestroy()
     }
 
-    private companion object {
-        const val ASK = "ask"
-        const val DONE = "done"
-        const val FOLLOW_UP_MS = 45_000L
+    companion object {
+        const val ACTION_TEXT = "com.fx.jarvis.TEXT"
+        const val ACTION_LISTEN = "com.fx.jarvis.LISTEN"
+        private const val ASK = "ask"
+        private const val DONE = "done"
+        private const val FOLLOW_UP_MS = 45_000L
     }
 }

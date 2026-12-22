@@ -136,4 +136,71 @@ class Brain(context: Context) {
             connection.disconnect()
         }
     }
+
+    // ---------- speech and planning (DFX /api/stt and /api/intent) ----------
+
+    class Stt(val text: String, val confidence: Double, val uncertain: List<String>)
+
+    private fun post(path: String, body: JSONObject, readMs: Int): JSONObject {
+        val connection = URL("$dfxUrl$path").openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod = "POST"
+            connection.connectTimeout = 8000
+            connection.readTimeout = readMs
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "application/json")
+            connection.setRequestProperty("Authorization", "Bearer $dfxKey")
+            connection.outputStream.use { it.write(body.toString().toByteArray()) }
+            val code = connection.responseCode
+            check(code == 200) { if (code == 401) "wrong DFX key" else "error $code" }
+            return JSONObject(connection.inputStream.bufferedReader().readText())
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    /** Sends a WAV recording to DFX for context-aware transcription. Throws when DFX cannot do it. */
+    fun transcribe(wav: ByteArray, vocab: List<String>, recent: List<String>): Stt {
+        check(dfxReady) { "DFX is not connected" }
+        val body = JSONObject()
+            .put("audio_b64", android.util.Base64.encodeToString(wav, android.util.Base64.NO_WRAP))
+            .put("vocab", JSONArray(vocab))
+            .put("context", JSONArray(recent))
+            .put("language", "en")
+        val reply = post("/api/stt", body, 30000)
+        val unsure = reply.optJSONArray("uncertain")
+        val names = mutableListOf<String>()
+        if (unsure != null) for (i in 0 until unsure.length()) {
+            val item = unsure.opt(i)
+            names.add(if (item is JSONObject) item.optString("heard") else item.toString())
+        }
+        return Stt(reply.optString("text").trim(), reply.optDouble("confidence", 1.0), names.filter { it.isNotBlank() })
+    }
+
+    /** Asks DFX to turn the sentence into structured actions. Returns null when it cannot. */
+    fun plan(text: String): Plan? {
+        if (!dfxReady) return null
+        return try {
+            val ctx = JSONObject()
+                .put("last_app", Convo.lastApp).put("last_media", Convo.lastMedia)
+                .put("last_contact", Convo.lastContact).put("recent", JSONArray(Convo.recent(6)))
+            val reply = post("/api/intent", JSONObject().put("text", text).put("context", ctx), 20000)
+            val src = reply.optJSONObject("plan") ?: reply
+            val list = src.optJSONArray("actions")
+            val actions = mutableListOf<Action>()
+            if (list != null) for (i in 0 until list.length()) {
+                val o = list.optJSONObject(i) ?: continue
+                actions.add(Action(o.optString("type"), o))
+            }
+            Plan(actions, src.optString("say"), src.optBoolean("needs_dfx"), src.optString("clarify"))
+        } catch (_: Exception) { null }
+    }
+
+    /** A full DFX conversation reply, for questions that need his businesses or live data. */
+    fun ask(spoken: String): String {
+        val body = JSONObject().put("message", spoken).put("session_id", "phone").put("task", "fast")
+        val reply = post("/api/chat", body, 45000).optString("reply").trim()
+        check(reply.isNotBlank()) { "empty reply" }
+        return reply
+    }
 }

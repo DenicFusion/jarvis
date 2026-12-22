@@ -45,6 +45,7 @@ class SettingsActivity : Activity() {
         page.addView(dfxCard(), Ui.params(c))
         page.addView(orbCard(), Ui.params(c, 14))
         page.addView(brainCard(), Ui.params(c, 14))
+        page.addView(wordsCard(), Ui.params(c, 14))
         page.addView(permissionsCard(), Ui.params(c, 14))
 
         page.addView(TextView(c).apply {
@@ -236,7 +237,33 @@ class SettingsActivity : Activity() {
         card.addView(Ui.button(c, "Allow opening apps") {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
         }, Ui.params(c, 8))
+        card.addView(Ui.button(c, "Allow notification access") {
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        }, Ui.params(c, 8))
+        card.addView(Ui.button(c, "Allow calls, SIM and call log") {
+            requestPermissions(arrayOf(
+                android.Manifest.permission.READ_CONTACTS, android.Manifest.permission.CALL_PHONE,
+                android.Manifest.permission.READ_PHONE_STATE, android.Manifest.permission.ANSWER_PHONE_CALLS,
+                android.Manifest.permission.READ_CALL_LOG), 2)
+        }, Ui.params(c, 8))
         card.addView(status, Ui.params(c, 10))
+        return card
+    }
+
+    // ---------- My words ----------
+    private fun wordsCard(): LinearLayout {
+        val c = this
+        val card = Ui.card(c)
+        val words = Ui.field(c, "Names and words (comma separated)")
+        words.setText(Vocab.userWords(c).joinToString(", "))
+        val status = Ui.note(c, "Jarvis and DFX will spell these exactly. Contacts and app names are added automatically.")
+        card.addView(Ui.heading(c, "My words"))
+        card.addView(words, Ui.params(c))
+        card.addView(Ui.button(c, "Save words") {
+            Vocab.saveUserWords(c, words.text.toString())
+            status.text = "Saved"
+        }, Ui.params(c, 10))
+        card.addView(status, Ui.params(c, 8))
         return card
     }
 

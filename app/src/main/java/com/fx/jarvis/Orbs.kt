@@ -14,6 +14,7 @@ import android.graphics.SweepGradient
 import android.os.SystemClock
 import android.view.View
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -48,23 +49,48 @@ enum class OrbStyle(val id: String, val label: String, val accent: Int) {
     }
 }
 
-/** Base for every orb: animates itself, and swells with `target` (0..1, your voice level). */
+/** What the orb is doing. Every orb style reacts to it. */
+enum class OrbState { IDLE, LISTENING, THINKING, SPEAKING, ACTING }
+
+/** Base for every orb: animates itself by state, and swells with `target` (0..1, your voice level) while listening. */
 abstract class OrbView(context: Context) : View(context) {
     /** Set true for a self-animated preview that needs no microphone. */
     var demo = false
     var target = 0f
+    var state = OrbState.IDLE
     protected var level = 0f
     protected val density = context.resources.displayMetrics.density
+    private var clock = 0f
+    private var lastFrame = 0L
 
     init { setLayerType(LAYER_TYPE_SOFTWARE, null) } // needed for the soft glows
 
     protected abstract fun render(canvas: Canvas, t: Float)
 
     final override fun onDraw(canvas: Canvas) {
-        val t = SystemClock.uptimeMillis() / 1000f
-        if (demo) target = 0.35f + 0.35f * sin(t * 2.2f)
-        level += (target - level) * 0.2f
-        render(canvas, t)
+        val now = SystemClock.uptimeMillis()
+        val dt = if (lastFrame == 0L) 0.016f else ((now - lastFrame) / 1000f).coerceAtMost(0.1f)
+        lastFrame = now
+        val wall = now / 1000f
+        val speed = when (state) {
+            OrbState.THINKING -> 2.2f
+            OrbState.ACTING -> 2.8f
+            OrbState.SPEAKING -> 1.5f
+            OrbState.LISTENING -> 1.2f
+            OrbState.IDLE -> 0.8f
+        }
+        clock += dt * speed
+        val drive = if (demo) {
+            0.35f + 0.35f * sin(wall * 2.2f)
+        } else when (state) {
+            OrbState.IDLE -> 0.10f + 0.06f * sin(wall * 1.4f)
+            OrbState.LISTENING -> maxOf(target, 0.18f)
+            OrbState.THINKING -> 0.30f + 0.22f * sin(wall * 7f)
+            OrbState.SPEAKING -> 0.30f + 0.32f * abs(sin(wall * 3.3f)) * abs(sin(wall * 1.9f + 0.7f))
+            OrbState.ACTING -> 0.75f
+        }
+        level += (drive - level) * 0.2f
+        render(canvas, clock)
         postInvalidateOnAnimation()
     }
 

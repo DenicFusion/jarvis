@@ -120,7 +120,7 @@ class Commands(private val context: Context, private val clearScreen: () -> Unit
         return open(intent, "Camera is open. Tap the shutter.")
     }
 
-    private fun granted(permission: String) =
+    fun granted(permission: String) =
         context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
     /** Name to number for the best matches: exact name first, then starts with, then contains. */
@@ -180,19 +180,19 @@ class Commands(private val context: Context, private val clearScreen: () -> Unit
     }
 
     /** Android only lets a background app open screens with "Display over other apps". */
-    private fun open(intent: Intent, reply: String): String {
+    fun open(intent: Intent, reply: String): String {
         if (!Settings.canDrawOverlays(context)) return "Open Jarvis and tap Allow opening apps first"
         context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         return reply
     }
 
-    private fun openDfx(): String {
+    fun openDfx(): String {
         val base = Brain(context).dfxUrl.trim().trimEnd('/')
         if (base.isEmpty()) return "DFX isn't connected yet. Open Jarvis settings first"
         return open(Intent(Intent.ACTION_VIEW, Uri.parse("$base/")), "Opening DFX")
     }
 
-    private fun openApp(name: String): String {
+    fun openApp(name: String): String {
         val packages = context.packageManager
         val launchable = packages.queryIntentActivities(
             Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
@@ -228,7 +228,7 @@ class Commands(private val context: Context, private val clearScreen: () -> Unit
         return "Done"
     }
 
-    private fun media(key: Int, reply: String): String {
+    fun media(key: Int, reply: String): String {
         val audio = context.getSystemService(AudioManager::class.java)
         audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))
         audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key))
