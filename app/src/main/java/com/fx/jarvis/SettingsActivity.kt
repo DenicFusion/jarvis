@@ -42,9 +42,11 @@ class SettingsActivity : Activity() {
             setOnClickListener { finish() }
         })
 
-        page.addView(dfxCard(), Ui.params(c))
+        val owner = Profile.isOwner(c)
+        page.addView(accountCard(), Ui.params(c))
+        if (owner) page.addView(dfxCard(), Ui.params(c, 14))
         page.addView(orbCard(), Ui.params(c, 14))
-        page.addView(brainCard(), Ui.params(c, 14))
+        page.addView(brainCard(owner), Ui.params(c, 14))
         page.addView(listeningCard(), Ui.params(c, 14))
         page.addView(wordsCard(), Ui.params(c, 14))
         page.addView(permissionsCard(), Ui.params(c, 14))
@@ -205,12 +207,26 @@ class SettingsActivity : Activity() {
     }
 
     // ---------- Backup brain ----------
-    private fun brainCard(): LinearLayout {
+    private fun accountCard(): LinearLayout {
+        val c = this
+        val card = Ui.card(c)
+        card.addView(Ui.heading(c, "Account"))
+        card.addView(Ui.note(c, "Jarvis calls you ${Profile.name(c)}." + if (Profile.isOwner(c)) " Owner mode is on." else ""))
+        card.addView(Ui.button(c, "Change name") {
+            Profile.signOut(c)
+            startActivity(Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK))
+            finish()
+        }, Ui.params(c, 10))
+        return card
+    }
+
+    private fun brainCard(owner: Boolean): LinearLayout {
         val c = this
         val card = Ui.card(c)
         val key = Ui.field(c, if (brain.key.isEmpty()) "Groq key (backup brain)" else "Groq key saved. Paste to replace.", secret = true)
-        val status = Ui.note(c, "Used only when DFX cannot be reached.")
-        card.addView(Ui.heading(c, "Backup brain"))
+        val status = Ui.note(c, if (owner) "Used only when DFX cannot be reached."
+            else "Optional. A free Groq key lets Jarvis answer general questions. Phone commands work without it.")
+        card.addView(Ui.heading(c, if (owner) "Backup brain" else "Smarter answers"))
         card.addView(key, Ui.params(c))
         card.addView(Ui.button(c, "Save Groq key") {
             val typed = key.text.toString().trim()

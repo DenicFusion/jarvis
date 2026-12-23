@@ -202,7 +202,7 @@ class JarvisService : Service() {
     private fun beginListening(greet: Boolean = false) {
         keepTalking()
         bubble.show(if (greet) "Yes?" else "Listening...")
-        if (greet) say("Yes?", "Yes?", ASK) else hearCommand()
+        if (greet) { val n = Profile.name(this); val yes = if (n.isBlank()) "Yes?" else "Yes, $n?"; say(yes, yes, ASK) } else hearCommand()
     }
 
     private fun onOrbTapped() {
@@ -372,7 +372,7 @@ class JarvisService : Service() {
             val legacy = commands.run(text)
             if (!legacy.startsWith("I heard")) return legacyOutcome(legacy)
         }
-        if (!brain.ready) return Outcome("Open Settings and connect DFX so I can understand that", keepOpen = false)
+        if (!brain.ready) return Outcome(if (Profile.isOwner(this)) "Open Settings and connect DFX so I can understand that" else "I can do phone commands, but I need a free Groq key in Settings to answer that", keepOpen = false)
         val plan = brain.plan(text)
         if (plan != null) {
             if (plan.clarify.isNotBlank()) return Outcome(plan.clarify)

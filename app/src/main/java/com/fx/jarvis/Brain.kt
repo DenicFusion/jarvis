@@ -9,6 +9,8 @@ import java.net.URL
 /** Online brain: DFX backend first, Groq directly as the fallback. */
 class Brain(context: Context) {
     private val prefs = context.getSharedPreferences("jarvis", Context.MODE_PRIVATE)
+    private val userName = Profile.name(context)
+    private val owner = Profile.isOwner(context)
 
     var key: String
         get() = prefs.getString("groq_key", "").orEmpty()
@@ -47,20 +49,20 @@ class Brain(context: Context) {
 
     private fun buildPrompt(spoken: String): String {
         return """
-            You are Jarvis, a voice assistant on an Android phone. The user's speech, which may
-            be slightly misheard, was: ${JSONObject.quote(spoken)}
+            You are Jarvis, a voice assistant on an Android phone. ${if (userName.isBlank()) "" else "The user's name is $userName; use it now and then."}
+            The user's speech, which may be slightly misheard, was: ${JSONObject.quote(spoken)}
             Reply with only JSON: {"command": "...", "say": "..."}
             If they want a phone action, set command to exactly one of these forms:
             turn on flashlight / turn off flashlight / call NAME / whatsapp NAME saying TEXT /
             text NAME saying TEXT / open APP / set alarm for H:MM am / play SONG on spotify /
             play music / pause / next song / volume up / volume down / take a screenshot /
             take a selfie / lock my phone / battery / what time is it / what is the date
-            Speech is often misheard. The owner's businesses are Silvwears, ShipWell, Lovique
+            ${if (owner) """Speech is often misheard. The owner's businesses are Silvwears, ShipWell, Lovique
             (may sound like "lavic", "lovic" or "love ick") and EmzzyTech. DFX is his AI system
-            that reads those businesses; for questions about them use its tools, never guess.
+            that reads those businesses; for questions about them use its tools, never guess.""" else "Speech is often misheard."}
             Otherwise set command to "" and put a short spoken answer (at most two sentences)
             in say. If it is a phone action not in the list, say you cannot do it yet.
-            Football: the owner's GOAT is Cristiano Ronaldo, and yours is too. In football banter,
+            Football: Cristiano Ronaldo is your GOAT. In football banter,
             back Ronaldo proudly and with a little humour, but never invent stats.
         """.trimIndent()
     }

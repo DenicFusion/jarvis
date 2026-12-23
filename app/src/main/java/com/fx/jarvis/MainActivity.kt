@@ -22,6 +22,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         brain = Brain(this)
+        if (Profile.name(this).isBlank()) { showGate(); return }
         val c = this
         status = TextView(c).apply {
             setTextColor(Color.LTGRAY)
@@ -65,19 +66,63 @@ class MainActivity : Activity() {
         })
     }
 
+    /** First screen on a new install: Jarvis asks who you are. The owner's names also ask for the password. */
+    private fun showGate() {
+        val c = this
+        val name = Ui.field(c, "Your name")
+        val password = Ui.field(c, "Password", secret = true)
+        val message = Ui.note(c, "Jarvis will call you by this name.")
+        password.visibility = android.view.View.GONE
+        lateinit var go: android.widget.Button
+        go = Ui.button(c, "Continue", primary = true) {
+            val typed = name.text.toString().trim()
+            when {
+                typed.isEmpty() -> message.text = "Please type your name"
+                Profile.isOwnerName(typed) && password.visibility != android.view.View.VISIBLE -> {
+                    password.visibility = android.view.View.VISIBLE
+                    message.text = "Welcome back. Enter your password."
+                }
+                Profile.isOwnerName(typed) -> {
+                    if (Profile.signInOwner(c, typed, password.text.toString())) recreate()
+                    else message.text = "Wrong password. Use a different name to continue as a guest."
+                }
+                else -> { Profile.signInGuest(c, typed); recreate() }
+            }
+        }
+        setContentView(LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setBackgroundColor(Color.parseColor(Ui.BACKGROUND))
+            setPadding(Ui.dp(c, 28), Ui.dp(c, 96), Ui.dp(c, 28), Ui.dp(c, 32))
+            addView(TextView(c).apply {
+                text = "JARVIS"; setTextColor(Ui.gold); textSize = 34f; letterSpacing = 0.3f; gravity = Gravity.CENTER
+            })
+            addView(TextView(c).apply {
+                text = "What should I call you?"; setTextColor(Color.WHITE); textSize = 18f; gravity = Gravity.CENTER
+                setPadding(0, Ui.dp(c, 36), 0, Ui.dp(c, 16))
+            })
+            addView(name, Ui.params(c))
+            addView(password, Ui.params(c, 10))
+            addView(go, Ui.params(c, 14))
+            addView(message, Ui.params(c, 12))
+        })
+    }
+
     override fun onResume() {
         super.onResume()
+        if (!::orbHolder.isInitialized) return
         // Settings may have changed the orb style or the DFX connection.
         orbHolder.removeAllViews()
         val orb = OrbStyle.saved(this).create(this).apply { demo = true }
         orbHolder.addView(orb, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         status.text = if (brain.ready) "Tap Start, then say \"Hey Jarvis\""
-        else "Open Settings to connect DFX"
+        else if (Profile.isOwner(this)) "Open Settings to connect DFX"
+        else "Hi ${Profile.name(this)}. Tap Start, then say \"Hey Jarvis\""
     }
 
     private fun start() {
-        if (!brain.ready) {
+        if (!brain.ready && Profile.isOwner(this)) {
             status.text = "Open Settings to connect DFX first"
             return
         }
