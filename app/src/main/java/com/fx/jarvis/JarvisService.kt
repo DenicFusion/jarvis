@@ -5,7 +5,11 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.media.AudioFormat
 import android.media.AudioRecord
@@ -63,11 +67,24 @@ class JarvisService : Service() {
             private fun next(id: String?) { main.post { proceed(id) } }
         })
         Vocab.warm(this)
+        registerReceiver(screenReceiver, IntentFilter().apply { addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON) })
         startWakeListening()
+    }
+
+    private val prefs by lazy { getSharedPreferences("jarvis", Context.MODE_PRIVATE) }
+    private val paused: Boolean get() = prefs.getBoolean("paused", false)
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (prefs.getBoolean("listen_screen_off", true) || paused) return
+            if (intent?.action == Intent.ACTION_SCREEN_OFF) { listening = false }          // saves battery: wake loop ends
+            else if (intent?.action == Intent.ACTION_SCREEN_ON) main.post { startWakeListening() }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
+            ACTION_PAUSE -> { prefs.edit().putBoolean("paused", true).apply(); interrupt(); bubble.hide(); startInForeground("Paused. The microphone is off.") }
+            ACTION_RESUME -> { prefs.edit().putBoolean("paused", false).apply(); startWakeListening() }
             ACTION_TEXT -> {
                 val typed = intent.getStringExtra("text").orEmpty()
                 if (typed.isNotBlank()) {
@@ -90,6 +107,10 @@ class JarvisService : Service() {
             .setContentTitle("Jarvis")
             .setContentText(text)
             .setOngoing(true)
+            .addAction(Notification.Action.Builder(0, if (paused) "Resume listening" else "Pause listening",
+                PendingIntent.getService(this, if (paused) 2 else 1,
+                    Intent(this, JarvisService::class.java).setAction(if (paused) ACTION_RESUME else ACTION_PAUSE),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)).build())
             .build()
         if (Build.VERSION.SDK_INT >= 30) {
             startForeground(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
@@ -103,6 +124,7 @@ class JarvisService : Service() {
     @SuppressLint("MissingPermission")
     private fun startWakeListening() {
         if (listening) return
+        if (paused) { startInForeground("Paused. The microphone is off."); return }
         listening = true
         pending = null
         bubble.setState(OrbState.IDLE)
@@ -118,6 +140,11 @@ class JarvisService : Service() {
                     AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
                     maxOf(min, WakeWord.CHUNK * 8))
                 var heard = false
+                var sentence: ByteArray? = null
+                val ring = java.util.ArrayDeque<ByteArray>()
+                var ringBytes = 0
+                val input = SpeechInput(this, brain)
+                speechInput = input
                 try {
                     mic.startRecording()
                     val chunk = ShortArray(WakeWord.CHUNK)
@@ -128,12 +155,33 @@ class JarvisService : Service() {
                             check(n > 0) { "Microphone read failed ($n)" }
                             filled += n
                         }
+                        // Keep the last ~2.4 s so the start of the sentence is never clipped.
+                        val bytes = ByteArray(chunk.size * 2)
+                        for (i in chunk.indices) { bytes[i * 2] = (chunk[i].toInt() and 0xff).toByte(); bytes[i * 2 + 1] = (chunk[i].toInt() shr 8).toByte() }
+                        ring.addLast(bytes); ringBytes += bytes.size
+                        while (ringBytes > 76800 && ring.size > 1) ringBytes -= ring.removeFirst().size
                         heard = wake.process(chunk) > 0.35f
+                    }
+                    if (heard && listening && brain.dfxReady && !useFallback) {
+                        val preroll = java.io.ByteArrayOutputStream().also { out -> ring.forEach { out.write(it) } }.toByteArray()
+                        main.post { bubble.show("Listening..."); bubble.setState(OrbState.LISTENING) }
+                        sentence = input.captureAfterWake(mic, preroll) { lvl -> main.post { bubble.level(lvl) } }
                     }
                 } finally {
                     mic.release()
                 }
-                if (heard && listening) main.post { listening = false; beginListening(greet = true) }
+                if (heard && listening) main.post {
+                    listening = false
+                    keepTalking()
+                    val audio = sentence
+                    if (audio != null) {
+                        speechInput = input
+                        val mine = turn
+                        bubble.show("...")
+                        bubble.setState(OrbState.THINKING)
+                        Thread { input.transcribePcm(audio, sttListener(mine)) }.start()
+                    } else beginListening(greet = true)
+                }
             } catch (e: Exception) {
                 main.post { listening = false; startInForeground("Error: ${e.message}") }
             }
@@ -197,22 +245,24 @@ class JarvisService : Service() {
         val mine = turn
         val input = SpeechInput(this, brain)
         speechInput = input
-        input.start(object : SpeechInput.Listener {
-            override fun onLevel(level: Float) { if (mine == turn) bubble.level(level) }
-            override fun onProcessing() { if (mine == turn) bubble.setState(OrbState.THINKING) }
-            override fun onResult(text: String, uncertain: List<String>) {
-                if (mine != turn) return
-                fallbackFails = 0
-                handle(text, uncertain)
-            }
-            override fun onQuiet() { if (mine == turn) main.postDelayed(retry, 300) }
-            override fun onFallback(reason: String) {
-                if (mine != turn) return
-                // DFX could not hear it: use the phone's own recogniser for this turn.
-                if (++fallbackFails >= 3) useFallback = true
-                hearWithPhone()
-            }
-        })
+        input.start(sttListener(mine))
+    }
+
+    private fun sttListener(mine: Int) = object : SpeechInput.Listener {
+        override fun onLevel(level: Float) { if (mine == turn) bubble.level(level) }
+        override fun onProcessing() { if (mine == turn) bubble.setState(OrbState.THINKING) }
+        override fun onResult(text: String, uncertain: List<String>) {
+            if (mine != turn) return
+            fallbackFails = 0
+            handle(text, uncertain)
+        }
+        override fun onQuiet() { if (mine == turn) main.postDelayed(retry, 300) }
+        override fun onFallback(reason: String) {
+            if (mine != turn) return
+            // DFX could not hear it: use the phone's own recogniser for this turn.
+            if (++fallbackFails >= 3) useFallback = true
+            hearWithPhone()
+        }
     }
 
     private var useFallback = false
@@ -256,11 +306,18 @@ class JarvisService : Service() {
                 .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3))
     }
 
+    private val wakePrefix = Regex("^\\s*(?:(?:hey|hay|hi|hello|okay|ok)[ ,]+)?(?:jarvis|jarvas|jarvice|jarviss|travis)\\b[ ,.!:-]*", RegexOption.IGNORE_CASE)
+
     private val stopWords = Regex("\\b(stop listening|that's all|that is all|goodbye|bye|never ?mind|thank you jarvis)\\b", RegexOption.IGNORE_CASE)
 
     private fun handle(raw: String, uncertain: List<String>, typed: Boolean = false) {
-        val text = Vocab.fix(this, raw).trim()
-        if (text.isBlank()) { main.postDelayed(retry, 300); return }
+        val fixed = Vocab.fix(this, raw).trim()
+        val text = wakePrefix.replace(fixed, "").trim().trimStart(',', '.', '!', '?', ' ')
+        if (text.isBlank()) {
+            // Only "Hey Jarvis" was heard: acknowledge and wait for the command.
+            if (fixed.isNotBlank() && wakePrefix.containsMatchIn(fixed)) beginListening(greet = true) else main.postDelayed(retry, 300)
+            return
+        }
         Convo.add(true, text)
         bubble.show("\u201C$text\u201D")
 
@@ -399,6 +456,7 @@ class JarvisService : Service() {
         main.removeCallbacksAndMessages(null)
         speechInput?.cancel()
         recognizer?.destroy()
+        runCatching { unregisterReceiver(screenReceiver) }
         bubble.hide()
         tts.setOnUtteranceProgressListener(null)
         tts.shutdown()
@@ -409,6 +467,8 @@ class JarvisService : Service() {
     companion object {
         const val ACTION_TEXT = "com.fx.jarvis.TEXT"
         const val ACTION_LISTEN = "com.fx.jarvis.LISTEN"
+        const val ACTION_PAUSE = "com.fx.jarvis.PAUSE"
+        const val ACTION_RESUME = "com.fx.jarvis.RESUME"
         private const val ASK = "ask"
         private const val DONE = "done"
         private const val FOLLOW_UP_MS = 45_000L

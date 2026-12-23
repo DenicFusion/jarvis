@@ -91,16 +91,58 @@ class SpeechInput(private val context: Context, private val brain: Brain) {
             }
             if (cancelled) return@Thread
             if (!spoke) { main.post { listener.onQuiet() }; return@Thread }
-            main.post { listener.onProcessing() }
-            try {
-                val stt = brain.transcribe(wav(pcm.toByteArray(), rate), Vocab.forServer(context), Convo.recent(4))
-                if (cancelled) return@Thread
-                if (stt.text.isBlank()) main.post { listener.onQuiet() }
-                else main.post { listener.onResult(stt.text, stt.uncertain) }
-            } catch (e: Exception) {
-                if (!cancelled) main.post { listener.onFallback(e.message ?: "no reply") }
-            }
+            transcribePcm(pcm.toByteArray(), listener)
         }.also { it.start() }
+    }
+
+    /** Sends recorded audio to DFX and reports the result. Blocking: call from a worker thread. */
+    fun transcribePcm(pcm: ByteArray, listener: Listener) {
+        main.post { listener.onProcessing() }
+        try {
+            val stt = brain.transcribe(wav(pcm, 16000), Vocab.forServer(context), Convo.recent(4))
+            if (cancelled) return
+            if (stt.text.isBlank()) main.post { listener.onQuiet() }
+            else main.post { listener.onResult(stt.text, stt.uncertain) }
+        } catch (e: Exception) {
+            if (!cancelled) main.post { listener.onFallback(e.message ?: "no reply") }
+        }
+    }
+
+    /**
+     * One-sentence handoff. The wake loop already has the microphone open and the last two seconds of audio
+     * (which contain "Hey Jarvis"). Keep recording from the same microphone so "Hey Jarvis, call John" is
+     * heard as one sentence. Returns null when only the wake phrase was said (nothing followed within 1.2 s).
+     */
+    fun captureAfterWake(mic: AudioRecord, preroll: ByteArray, onLevel: (Float) -> Unit): ByteArray? {
+        val rate = 16000
+        val pcm = ByteArrayOutputStream()
+        pcm.write(preroll)
+        val frame = ShortArray(rate / 50)
+        var silent = 0
+        var voiced = 0
+        var frames = 0
+        var followed = false
+        while (!cancelled && frames < 700) {
+            var filled = 0
+            while (filled < frame.size) {
+                val n = mic.read(frame, filled, frame.size - filled)
+                if (n <= 0) return if (followed) pcm.toByteArray() else null
+                filled += n
+            }
+            frames++
+            var sum = 0.0
+            for (v in frame) sum += v.toDouble() * v
+            val rms = sqrt(sum / frame.size)
+            onLevel((rms / 3000.0).toFloat().coerceIn(0f, 1f) * 10f)
+            val bytes = ByteArray(frame.size * 2)
+            for (i in frame.indices) { bytes[i * 2] = (frame[i].toInt() and 0xff).toByte(); bytes[i * 2 + 1] = (frame[i].toInt() shr 8).toByte() }
+            pcm.write(bytes)
+            if (rms > 500) { voiced++; silent = 0 } else silent++
+            if (voiced >= 4) followed = true
+            if (followed && silent >= 45) return pcm.toByteArray()   // sentence finished
+            if (!followed && frames >= 60) return null               // 1.2 s and nothing: just the wake phrase
+        }
+        return if (followed) pcm.toByteArray() else null
     }
 
     private fun wav(pcm: ByteArray, rate: Int): ByteArray {
