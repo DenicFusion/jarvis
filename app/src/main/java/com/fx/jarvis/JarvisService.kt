@@ -5,11 +5,8 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
-import android.app.PendingIntent
-import android.content.BroadcastReceiver
-import android.content.Context
+import android.app.KeyguardManager
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.media.AudioFormat
 import android.media.AudioRecord
@@ -67,24 +64,11 @@ class JarvisService : Service() {
             private fun next(id: String?) { main.post { proceed(id) } }
         })
         Vocab.warm(this)
-        registerReceiver(screenReceiver, IntentFilter().apply { addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON) })
         startWakeListening()
-    }
-
-    private val prefs by lazy { getSharedPreferences("jarvis", Context.MODE_PRIVATE) }
-    private val paused: Boolean get() = prefs.getBoolean("paused", false)
-    private val screenReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            if (prefs.getBoolean("listen_screen_off", true) || paused) return
-            if (intent?.action == Intent.ACTION_SCREEN_OFF) { listening = false }          // saves battery: wake loop ends
-            else if (intent?.action == Intent.ACTION_SCREEN_ON) main.post { startWakeListening() }
-        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_PAUSE -> { prefs.edit().putBoolean("paused", true).apply(); interrupt(); bubble.hide(); startInForeground("Paused. The microphone is off.") }
-            ACTION_RESUME -> { prefs.edit().putBoolean("paused", false).apply(); startWakeListening() }
             ACTION_TEXT -> {
                 val typed = intent.getStringExtra("text").orEmpty()
                 if (typed.isNotBlank()) {
@@ -107,10 +91,6 @@ class JarvisService : Service() {
             .setContentTitle("Jarvis")
             .setContentText(text)
             .setOngoing(true)
-            .addAction(Notification.Action.Builder(0, if (paused) "Resume listening" else "Pause listening",
-                PendingIntent.getService(this, if (paused) 2 else 1,
-                    Intent(this, JarvisService::class.java).setAction(if (paused) ACTION_RESUME else ACTION_PAUSE),
-                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)).build())
             .build()
         if (Build.VERSION.SDK_INT >= 30) {
             startForeground(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
@@ -124,7 +104,6 @@ class JarvisService : Service() {
     @SuppressLint("MissingPermission")
     private fun startWakeListening() {
         if (listening) return
-        if (paused) { startInForeground("Paused. The microphone is off."); return }
         listening = true
         pending = null
         bubble.setState(OrbState.IDLE)
@@ -163,10 +142,13 @@ class JarvisService : Service() {
                         heard = wake.process(chunk) > 0.35f
                     }
                     if (heard && listening) main.post { wakeScreen() }
-                    if (heard && listening && brain.dfxReady && !useFallback) {
+                    val locked = getSystemService(KeyguardManager::class.java).isKeyguardLocked ||
+                        !getSystemService(PowerManager::class.java).isInteractive
+                    if (heard && locked) phoneOnce = true   // screen off or locked: use the proven path (greeting, then the phone's own recogniser)
+                    if (heard && listening && brain.dfxReady && !useFallback && !locked) {
                         val preroll = java.io.ByteArrayOutputStream().also { out -> ring.forEach { out.write(it) } }.toByteArray()
                         main.post { bubble.show("Listening..."); bubble.setState(OrbState.LISTENING) }
-                        sentence = try { input.captureAfterWake(mic, preroll) { lvl -> main.post { bubble.level(lvl) } } } catch (_: Exception) { null }
+                        sentence = try { input.captureAfterWake(mic, preroll, { lvl -> main.post { bubble.level(lvl) } }, { t -> bubble.show("\u201C$t\u2026\u201D") }) } catch (_: Exception) { null }
                     }
                 } finally {
                     mic.release()
@@ -251,7 +233,7 @@ class JarvisService : Service() {
         bubble.setState(OrbState.LISTENING)
         if (pending == null) bubble.show("Listening...")
         else bubble.show(pending?.prompt ?: "Listening...")
-        if (!brain.dfxReady || useFallback) { hearWithPhone(); return }
+        if (!brain.dfxReady || useFallback || phoneOnce) { phoneOnce = false; hearWithPhone(); return }
         val mine = turn
         val input = SpeechInput(this, brain)
         speechInput = input
@@ -261,6 +243,7 @@ class JarvisService : Service() {
     private fun sttListener(mine: Int) = object : SpeechInput.Listener {
         override fun onLevel(level: Float) { if (mine == turn) bubble.level(level) }
         override fun onProcessing() { if (mine == turn) bubble.setState(OrbState.THINKING) }
+        override fun onPartial(text: String) { if (mine == turn) bubble.show("\u201C$text\u2026\u201D") }
         override fun onResult(text: String, uncertain: List<String>) {
             if (mine != turn) return
             fallbackFails = 0
@@ -275,6 +258,7 @@ class JarvisService : Service() {
         }
     }
 
+    @Volatile private var phoneOnce = false
     private var useFallback = false
     private var fallbackFails = 0
 
@@ -307,12 +291,17 @@ class JarvisService : Service() {
             override fun onRmsChanged(rmsdB: Float) = bubble.level(rmsdB)
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEndOfSpeech() { bubble.setState(OrbState.THINKING) }
-            override fun onPartialResults(partial: Bundle?) {}
+            override fun onPartialResults(partial: Bundle?) {
+                if (mine != turn) return
+                partial?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.takeIf { it.isNotBlank() }
+                    ?.let { bubble.show("\u201C$it\u2026\u201D") }
+            }
             override fun onEvent(type: Int, params: Bundle?) {}
         })
         speech.startListening(
             Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3))
     }
 
@@ -466,7 +455,6 @@ class JarvisService : Service() {
         main.removeCallbacksAndMessages(null)
         speechInput?.cancel()
         recognizer?.destroy()
-        runCatching { unregisterReceiver(screenReceiver) }
         bubble.hide()
         tts.setOnUtteranceProgressListener(null)
         tts.shutdown()
@@ -477,8 +465,6 @@ class JarvisService : Service() {
     companion object {
         const val ACTION_TEXT = "com.fx.jarvis.TEXT"
         const val ACTION_LISTEN = "com.fx.jarvis.LISTEN"
-        const val ACTION_PAUSE = "com.fx.jarvis.PAUSE"
-        const val ACTION_RESUME = "com.fx.jarvis.RESUME"
         private const val ASK = "ask"
         private const val DONE = "done"
         private const val FOLLOW_UP_MS = 45_000L

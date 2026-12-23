@@ -72,47 +72,52 @@ object Media {
         if (chosen != null) Convo.lastMedia = chosen.first
         val what = if (query.isBlank()) "music" else query
 
-        // 1. A running session can be told to play without opening anything.
+        // A chain of routes. After each, wait and check whether sound really started before trying the next.
+        val sleeps = if (query.isBlank()) 0L else 2500L
+        fun heard() = audible(context)
+
         if (pkg != null && query.isNotBlank()) {
-            try {
-                val manager = context.getSystemService(MediaSessionManager::class.java)
-                val session = manager.getActiveSessions(ComponentName(context, JarvisNotifications::class.java))
-                    .firstOrNull { it.packageName == pkg }
-                if (session != null) {
-                    session.transportControls.playFromSearch(query, Bundle())
-                    return Outcome("Playing $what on $label", keepOpen = false, verifyMs = 6000, verify = {
-                        if (audible(context)) null else "$label was asked to play $what, but I don't hear anything playing yet."
-                    })
-                }
-            } catch (_: Exception) { /* no notification access: use the next route */ }
+            // 1. A live media session (needs notification access)
+            if (viaSession(context, pkg, query)) { Thread.sleep(sleeps); if (heard()) return playing(context, what, label) }
+            // 2. The app's own media service
+            if (viaBrowser(context, pkg, query)) { Thread.sleep(sleeps); if (heard()) return playing(context, what, label) }
         }
 
-        // 1b. Connect to the app's own media service (no notification access needed) and ask it to play.
-        if (pkg != null && query.isNotBlank() && viaBrowser(context, pkg, query)) {
-            return Outcome("Playing $what on $label", keepOpen = false, verifyMs = 7000, verify = {
-                if (audible(context)) null else "$label was asked to play $what, but nothing is playing yet. It may need you to sign in, or your plan may not allow choosing songs."
-            })
-        }
-
-        // 2. Ask the app to play from a search; it may come to the front.
+        // 3. Launch the app with a "play from search" request (it comes to the front)
         val intent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH)
             .putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
             .putExtra(SearchManager.QUERY, query)
         if (pkg != null) intent.setPackage(pkg)
         val canStart = intent.resolveActivity(context.packageManager) != null
-        if (!canStart) {
-            val launch = pkg?.let { context.packageManager.getLaunchIntentForPackage(it) }
-                ?: return Outcome("I couldn't find a music app to play that", keepOpen = false)
-            val reply = commands.open(launch, "I opened $label, but I couldn't start $what automatically")
-            return Outcome(reply, keepOpen = false)
+        var launched = false
+        if (canStart && Settings.canDrawOverlays(context)) {
+            context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); launched = true
+        } else if (pkg != null) {
+            context.packageManager.getLaunchIntentForPackage(pkg)?.let { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); launched = true }
         }
-        if (!Settings.canDrawOverlays(context)) return Outcome("Open Jarvis and tap Allow opening apps first", keepOpen = false)
-        context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        return Outcome(if (query.isBlank()) "Starting $label" else "Starting $what on $label", keepOpen = false, verifyMs = 8000, verify = {
+        if (!launched) return Outcome("I couldn't find a music app to play that", keepOpen = false)
+
+        if (pkg != null && query.isNotBlank()) {
+            // 4. The app is now running: ask its session / media service again, then press play.
+            Thread.sleep(3500)
+            if (!heard() && viaSession(context, pkg, query)) Thread.sleep(2500)
+            if (!heard() && viaBrowser(context, pkg, query)) Thread.sleep(2500)
+            if (!heard()) { commands.media(android.view.KeyEvent.KEYCODE_MEDIA_PLAY, ""); Thread.sleep(1500) }
+        }
+        return Outcome(if (query.isBlank()) "Starting $label" else "Starting $what on $label", keepOpen = false, verifyMs = 3000, verify = {
             if (audible(context)) null
-            else "$label opened, but nothing is playing yet. You may need to sign in or tap play."
+            else "$label opened, but nothing is playing. It may need you to sign in, or your plan may not let apps choose songs."
         })
     }
+
+    private fun playing(context: Context, what: String, label: String) =
+        Outcome("Playing $what on $label", keepOpen = false)
+
+    private fun viaSession(context: Context, pkg: String, query: String): Boolean = try {
+        val manager = context.getSystemService(MediaSessionManager::class.java)
+        val session = manager.getActiveSessions(ComponentName(context, JarvisNotifications::class.java)).firstOrNull { it.packageName == pkg }
+        if (session != null) { session.transportControls.playFromSearch(query, Bundle()); true } else false
+    } catch (_: Exception) { false }
 
     /** Connects to the app's MediaBrowserService, which also starts the app, and sends playFromSearch. */
     private fun viaBrowser(context: Context, pkg: String, query: String): Boolean {

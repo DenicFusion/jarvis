@@ -162,14 +162,15 @@ class Brain(context: Context) {
     }
 
     /** Sends a WAV recording to DFX for context-aware transcription. Throws when DFX cannot do it. */
-    fun transcribe(wav: ByteArray, vocab: List<String>, recent: List<String>): Stt {
+    fun transcribe(wav: ByteArray, vocab: List<String>, recent: List<String>, interim: Boolean = false): Stt {
         check(dfxReady) { "DFX is not connected" }
         val body = JSONObject()
             .put("audio_b64", android.util.Base64.encodeToString(wav, android.util.Base64.NO_WRAP))
             .put("vocab", JSONArray(vocab))
             .put("context", JSONArray(recent))
             .put("language", "en")
-        val reply = post("/api/stt", body, 30000)
+            .put("interim", interim)
+        val reply = post("/api/stt", body, if (interim) 15000 else 30000)
         val unsure = reply.optJSONArray("uncertain")
         val names = mutableListOf<String>()
         if (unsure != null) for (i in 0 until unsure.length()) {

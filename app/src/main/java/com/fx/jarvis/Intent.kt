@@ -73,8 +73,17 @@ object LocalIntent {
         // --- calls ---
         if (rx("^(?:redial|call (?:the )?(?:last|previous) number|call back|call again|dial again)$").matches(lower)) return plan(act("redial"))
         rx("^(?:call|phone|ring|dial) (.+)$").find(t)?.let {
-            val name = it.groupValues[1].trim()
-            if (name.isNotEmpty()) return plan(act("call", "name" to name))
+            var name = it.groupValues[1].trim()
+            var sim = 0
+            rx("\\s+(?:on|using|with|via|from|through)\\s+(?:the\\s+)?(?:sim(?: card)?\\s*)?(one|two|1|2|first|second)(?:\\s+sim(?: card)?)?$").find(name)?.let { m ->
+                sim = if (m.groupValues[1].lowercase() in setOf("one", "1", "first")) 1 else 2
+                name = name.substring(0, m.range.first).trim()
+            }
+            rx("\\s+(?:on|using|with|via|from|through)\\s+sim\\s*(?:card\\s*)?(one|two|1|2)$").find(name)?.let { m ->
+                sim = if (m.groupValues[1].lowercase() in setOf("one", "1")) 1 else 2
+                name = name.substring(0, m.range.first).trim()
+            }
+            if (name.isNotEmpty()) return plan(act("call", "name" to name, "sim" to sim))
         }
         if (rx("^(?:end|cut|drop|finish)(?: the| this)?(?: phone)? ?call$|^hang up(?: the call)?$").matches(lower)) return plan(act("end_call"))
         if (rx("^(?:answer|pick up|accept)(?: the| this)?(?: phone)?(?: call)?$").matches(lower)) return plan(act("answer_call"))
@@ -116,12 +125,37 @@ object LocalIntent {
         }
         rx("^how (?:do i|to) get to (.+)$").find(t)?.let { return plan(act("navigate", "destination" to it.groupValues[1].trim(), "mode" to "driving")) }
 
+        // --- switches: wifi, data, bluetooth, dnd... ---
+        run {
+            val switchWords = "(wi-?fi|wi fi|wireless|bluetooth|mobile data|cellular data|data|internet|do not disturb|don'?t disturb|dnd|airplane(?: mode)?|aeroplane(?: mode)?|flight mode|hotspot|location|gps|nfc|auto-?rotate|auto rotation|rotation|battery saver|power saving(?: mode)?|silent(?: mode)?|vibrate(?: mode)?|vibration(?: mode)?)"
+            val m = rx("^(?:please )?(?:turn|switch|put|set|enable|disable|activate|deactivate)\\s+(on|off)?\\s*(?:the |my )?$switchWords(?: mode)?\\s*(on|off)?$").find(t)
+            if (m != null) {
+                val word = (m.groupValues[1] + m.groupValues[3]).lowercase()
+                val verbOff = rx("^(?:please )?(?:disable|deactivate)\\b").containsMatchIn(t)
+                val on = when { word.contains("off") -> false; word.contains("on") -> true; verbOff -> false; else -> true }
+                val name = m.groupValues[2].lowercase().replace("-", "").replace(" mode", "")
+                val target = when {
+                    name.startsWith("wi") || name == "wireless" -> "wifi"
+                    name == "bluetooth" -> "bluetooth"
+                    name.contains("data") || name == "internet" -> "mobile_data"
+                    name.contains("disturb") || name == "dnd" -> "dnd"
+                    name.startsWith("airplane") || name.startsWith("aeroplane") || name.startsWith("flight") -> "airplane"
+                    name == "hotspot" -> "hotspot"
+                    name == "location" || name == "gps" -> "location"
+                    name == "nfc" -> "nfc"
+                    name.contains("rotat") -> "auto_rotate"
+                    name.startsWith("battery") || name.startsWith("power") -> "battery_saver"
+                    name.startsWith("silent") -> "silent"
+                    name.startsWith("vibrat") -> "vibrate"
+                    else -> ""
+                }
+                if (target.isNotEmpty()) return plan(act("toggle", "target" to target, "on" to on))
+            }
+        }
+
         // --- settings panels ---
         rx("^(?:open |show )?(wi-?fi|bluetooth|display|brightness|sound|battery|location|airplane|nfc|storage|accessibility|date|language|notification)s?(?: settings)?$").find(t)?.let {
             return plan(act("settings", "target" to it.groupValues[1].lowercase().replace("-", "")))
-        }
-        rx("^turn (?:on|off) (wi-?fi|bluetooth|location|airplane mode|nfc)$").find(t)?.let {
-            return plan(act("settings", "target" to it.groupValues[1].lowercase().replace("-", "").replace(" mode", "")))
         }
 
         // --- notifications, files ---

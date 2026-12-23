@@ -177,7 +177,7 @@ class Bubble(
             gravity = Gravity.CENTER
             addView(IconButton(host, IconButton.MINIMIZE) { docked = true; rest() }, LinearLayout.LayoutParams(dp(44), dp(44)))
             addView(IconButton(host, IconButton.CHAT) { onChat() }, LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginStart = dp(18); marginEnd = dp(18) })
-            addView(IconButton(host, IconButton.CLOSE) { hide(); onDismiss() }, LinearLayout.LayoutParams(dp(44), dp(44)))
+            addView(IconButton(host, IconButton.CLOSE) { docked = false; hide(); onDismiss() }, LinearLayout.LayoutParams(dp(44), dp(44)))
         }
         val column = LinearLayout(host).apply {
             orientation = LinearLayout.VERTICAL

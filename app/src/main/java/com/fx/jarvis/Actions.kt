@@ -43,7 +43,7 @@ class Actions(private val context: Context, private val commands: Commands) {
         "open_dfx" -> Outcome(commands.openDfx(), keepOpen = false)
         "play_media" -> Media.play(context, commands, a.s("query"), a.s("app"))
         "media_control" -> mediaControl(a.s("op"))
-        "call" -> call(a.s("name"))
+        "call" -> call(a.s("name"), a.i("sim"))
         "redial" -> redial()
         "end_call" -> endCall(reject = false)
         "reject_call" -> endCall(reject = true)
@@ -59,6 +59,7 @@ class Actions(private val context: Context, private val commands: Commands) {
         "navigate" -> navigate(a.s("destination"), a.s("mode"))
         "web_search" -> Outcome(commands.open(Intent(Intent.ACTION_WEB_SEARCH).putExtra(SearchManager.QUERY, a.s("query")), "Searching for ${a.s("query")}"), keepOpen = false)
         "settings" -> settings(a.s("target"))
+        "toggle" -> Outcome(Toggles.run(context, a.s("target"), a.b("on", true)), keepOpen = false)
         "torch" -> Outcome(commands.run(if (a.b("on", true)) "turn on flashlight" else "turn off flashlight"), keepOpen = false)
         "volume" -> volume(a.s("dir"))
         "screenshot" -> Outcome(commands.run("take a screenshot"), keepOpen = false)
@@ -149,25 +150,30 @@ class Actions(private val context: Context, private val commands: Commands) {
             Pending(Pending.Kind.CHOICE, say, labels) { i -> next(nums[i].number) })
     }
 
-    private fun call(nameIn: String): Outcome {
+    private fun call(nameIn: String, sim: Int = 0): Outcome {
         need(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE)?.let { return Outcome(it, keepOpen = false) }
         val name = if (nameIn.lowercase() in setOf("him", "her", "them", "back", "again")) Convo.lastContact else nameIn
         if (name.isBlank()) return Outcome("Who should I call?")
         val found = People.search(context, name)
         if (found.isEmpty()) return Outcome("I couldn't find $name in your contacts", keepOpen = false)
-        return choosePerson(found, name, "call") { person -> chooseNumber(person) { number -> placeCall(person.name, number) } }
+        return choosePerson(found, name, "call") { person -> chooseNumber(person) { number -> placeCall(person.name, number, sim) } }
     }
 
     private fun redial(): Outcome {
         need(Manifest.permission.CALL_PHONE)?.let { return Outcome(it, keepOpen = false) }
         val last = People.lastOutgoing(context)
             ?: return Outcome("I can't see your call history. Allow call log permission, or tell me who to call", keepOpen = false)
-        return placeCall(last.first.ifBlank { last.second }, last.second)
+        return placeCall(last.first.ifBlank { last.second }, last.second, 0)
     }
 
     /** Asks which SIM when there are two, then dials. */
-    private fun placeCall(name: String, number: String): Outcome {
+    private fun placeCall(name: String, number: String, wanted: Int = 0): Outcome {
+        if (!People.granted(context, Manifest.permission.READ_PHONE_STATE)) {
+            // Cannot read the SIMs: place the call and let Android show its own SIM chooser if the phone has two.
+            return dial(name, number, null, "Calling $name. If Android asks, choose the SIM on the screen")
+        }
         val sims = Sims.list(context)
+        if (wanted in 1..sims.size) return dial(name, number, sims[wanted - 1])
         if (sims.size > 1) {
             val labels = sims.map { it.label }
             val say = "Which SIM would you like to use? " + labels.mapIndexed { i, l -> if (i == 0) l else "or $l" }.joinToString(" ") + "?"
@@ -177,13 +183,13 @@ class Actions(private val context: Context, private val commands: Commands) {
         return dial(name, number, sims.firstOrNull())
     }
 
-    private fun dial(name: String, number: String, sim: Sims.Sim?): Outcome {
+    private fun dial(name: String, number: String, sim: Sims.Sim?, say: String? = null): Outcome {
         Convo.lastContact = name
         val spokenSim = if (sim != null && Sims.list(context).size > 1) " on ${sim.label.substringBefore(',')}" else ""
         main.postDelayed({
             try { Sims.place(context, number, sim) } catch (_: Exception) { }
         }, 1800)
-        return Outcome("Calling $name$spokenSim", keepOpen = false, verifyMs = 8000, verify = {
+        return Outcome(say ?: "Calling $name$spokenSim", keepOpen = false, verifyMs = 8000, verify = {
             if (Sims.inCall(context) == false) "I don't think the call started. Please check your phone." else null
         })
     }

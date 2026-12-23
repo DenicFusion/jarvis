@@ -47,7 +47,6 @@ class SettingsActivity : Activity() {
         if (owner) page.addView(dfxCard(), Ui.params(c, 14))
         page.addView(orbCard(), Ui.params(c, 14))
         page.addView(brainCard(owner), Ui.params(c, 14))
-        page.addView(listeningCard(), Ui.params(c, 14))
         page.addView(wordsCard(), Ui.params(c, 14))
         page.addView(permissionsCard(), Ui.params(c, 14))
 
@@ -263,41 +262,10 @@ class SettingsActivity : Activity() {
                 android.Manifest.permission.READ_PHONE_STATE, android.Manifest.permission.ANSWER_PHONE_CALLS,
                 android.Manifest.permission.READ_CALL_LOG), 2)
         }, Ui.params(c, 8))
-        card.addView(status, Ui.params(c, 10))
-        return card
-    }
-
-    // ---------- Listening, privacy and battery ----------
-    private fun listeningCard(): LinearLayout {
-        val c = this
-        val card = Ui.card(c)
-        val prefs = getSharedPreferences("jarvis", MODE_PRIVATE)
-        card.addView(Ui.heading(c, "Listening and battery"))
-        card.addView(Ui.note(c, "Wake word: on-device model, runs only on this phone. Nothing is sent anywhere until you say \"Hey Jarvis\". " +
-            "Hardware low-power wake detection is reserved for the phone's own assistant on Android, so Jarvis uses software detection. " +
-            "While listening, Android shows its microphone indicator and Jarvis shows a notification."))
-        fun toggle(label: String, key: String, default: Boolean, onChange: (Boolean) -> Unit = {}) {
-            val row = Ui.button(c, "") {}
-            fun paint() { row.text = label + ": " + if (prefs.getBoolean(key, default)) "On" else "Off" }
-            paint()
-            row.setOnClickListener {
-                val next = !prefs.getBoolean(key, default)
-                prefs.edit().putBoolean(key, next).apply()
-                paint(); onChange(next)
-            }
-            card.addView(row, Ui.params(c, 10))
-        }
-        toggle("Keep listening when the screen is off", "listen_screen_off", true)
-        val note = Ui.note(c, "Turning it off saves battery: Jarvis then only listens while the screen is on. Restart Jarvis after changing it.")
-        card.addView(note, Ui.params(c, 8))
-        card.addView(Ui.button(c, "Pause listening (microphone off)") {
-            startForegroundService(Intent(c, JarvisService::class.java).setAction(JarvisService.ACTION_PAUSE))
-            note.text = "Paused. Use the notification or the button below to resume."
-        }, Ui.params(c, 10))
-        card.addView(Ui.button(c, "Resume listening") {
-            startForegroundService(Intent(c, JarvisService::class.java).setAction(JarvisService.ACTION_RESUME))
-            note.text = "Listening again."
+        card.addView(Ui.button(c, "Allow Do Not Disturb control") {
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
         }, Ui.params(c, 8))
+        card.addView(status, Ui.params(c, 10))
         return card
     }
 
