@@ -20,6 +20,7 @@ import kotlin.math.sin
 
 /** The floating popup styles. The chosen one is stored under "orb_style". */
 enum class OrbStyle(val id: String, val label: String, val accent: Int) {
+    CORE("core", "Core", Color.parseColor("#3DDCFF")),
     NEBULA("nebula", "Nebula", Color.parseColor("#C04DFF")),
     GLASS("glass", "Glass", Color.parseColor("#7FE8FF")),
     HUD("hud", "HUD", Color.parseColor("#19E3FF")),
@@ -28,6 +29,7 @@ enum class OrbStyle(val id: String, val label: String, val accent: Int) {
     GOLD("gold", "Gold", Color.parseColor("#D4AF37"));
 
     fun create(context: Context): OrbView = when (this) {
+        CORE -> CoreOrb(context)
         NEBULA -> NebulaOrb(context)
         GLASS -> GlassOrb(context)
         HUD -> HudOrb(context)
@@ -37,7 +39,7 @@ enum class OrbStyle(val id: String, val label: String, val accent: Int) {
     }
 
     companion object {
-        fun from(id: String?): OrbStyle = values().firstOrNull { it.id == id } ?: NEBULA
+        fun from(id: String?): OrbStyle = values().firstOrNull { it.id == id } ?: CORE
 
         fun saved(context: Context): OrbStyle = from(
             context.getSharedPreferences("jarvis", Context.MODE_PRIVATE).getString("orb_style", null))
@@ -349,5 +351,62 @@ class GoldOrb(context: Context) : OrbView(context) {
             val spin = t * (90f - ring * 25f) * if (ring % 2 == 0) 1f else -1f
             for (part in 0..2) canvas.drawArc(oval, spin + part * 120f, 70f - ring * 10f, false, line)
         }
+    }
+}
+
+
+/** The app icon as a living orb: glowing core, two tilted energy rings and a pink spark. */
+class CoreOrb(context: Context) : OrbView(context) {
+    private val glow = fill()
+    private val core = fill()
+    private val spot = fill()
+    private val spark = fill(3f * density)
+    private val ringA = stroke(2.4f * density, 2f * density)
+    private val ringB = stroke(2.1f * density, 2f * density)
+    private val oval = RectF()
+
+    private fun ring(canvas: Canvas, cx: Float, cy: Float, big: Float, deg: Float, paint: Paint) {
+        canvas.save()
+        canvas.rotate(deg, cx, cy)
+        oval.set(cx - big, cy - big * 0.37f, cx + big, cy + big * 0.37f)
+        canvas.drawOval(oval, paint)
+        canvas.restore()
+    }
+
+    override fun render(canvas: Canvas, t: Float) {
+        val cx = width / 2f
+        val cy = height / 2f
+        val r = width * 0.19f * (1f + 0.12f * level)
+        val big = r * 1.55f
+
+        val reach = r * (2.3f + 0.6f * level)
+        glow.shader = RadialGradient(cx, cy, reach,
+            intArrayOf(Color.argb((110 + 100 * level).toInt().coerceAtMost(220), 124, 92, 255), Color.TRANSPARENT),
+            floatArrayOf(0.35f, 1f), Shader.TileMode.CLAMP)
+        canvas.drawCircle(cx, cy, reach, glow)
+
+        val degA = -28f + t * 22f
+        val degB = 32f - t * 15f
+        ringA.color = Color.argb(215, 95, 227, 255)
+        ringB.color = Color.argb(190, 192, 123, 255)
+        ring(canvas, cx, cy, big, degA, ringA)
+        ring(canvas, cx, cy, big, degB, ringB)
+
+        core.shader = RadialGradient(cx - r * 0.25f, cy - r * 0.3f, r * 1.45f,
+            intArrayOf(Color.parseColor("#F2FDFF"), Color.parseColor("#3DDCFF"), Color.parseColor("#3D6BFF"), Color.parseColor("#9B3DFF")),
+            floatArrayOf(0f, 0.3f, 0.7f, 1f), Shader.TileMode.CLAMP)
+        canvas.drawCircle(cx, cy, r, core)
+        spot.color = Color.argb(110, 255, 255, 255)
+        canvas.drawCircle(cx - r * 0.3f, cy - r * 0.32f, r * 0.27f, spot)
+
+        // the spark travels along the first ring
+        val a = t * 1.7f
+        val ex = big * cos(a)
+        val ey = big * 0.37f * sin(a)
+        val rad = Math.toRadians(degA.toDouble())
+        val px = cx + (ex * cos(rad) - ey * sin(rad)).toFloat()
+        val py = cy + (ex * sin(rad) + ey * cos(rad)).toFloat()
+        spark.color = Color.parseColor("#FF5FD2")
+        canvas.drawCircle(px, py, r * 0.14f, spark)
     }
 }

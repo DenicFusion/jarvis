@@ -5,7 +5,13 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
+import android.media.browse.MediaBrowser
+import android.media.session.MediaController
 import android.media.session.MediaSessionManager
+import android.os.Handler
+import android.os.Looper
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import android.os.Bundle
 import android.provider.MediaStore
 import android.provider.Settings
@@ -81,6 +87,13 @@ object Media {
             } catch (_: Exception) { /* no notification access: use the next route */ }
         }
 
+        // 1b. Connect to the app's own media service (no notification access needed) and ask it to play.
+        if (pkg != null && query.isNotBlank() && viaBrowser(context, pkg, query)) {
+            return Outcome("Playing $what on $label", keepOpen = false, verifyMs = 7000, verify = {
+                if (audible(context)) null else "$label was asked to play $what, but nothing is playing yet. It may need you to sign in, or your plan may not allow choosing songs."
+            })
+        }
+
         // 2. Ask the app to play from a search; it may come to the front.
         val intent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH)
             .putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
@@ -99,6 +112,38 @@ object Media {
             if (audible(context)) null
             else "$label opened, but nothing is playing yet. You may need to sign in or tap play."
         })
+    }
+
+    /** Connects to the app's MediaBrowserService, which also starts the app, and sends playFromSearch. */
+    private fun viaBrowser(context: Context, pkg: String, query: String): Boolean {
+        val service = try {
+            context.packageManager.queryIntentServices(Intent("android.media.browse.MediaBrowserService").setPackage(pkg), 0).firstOrNull()
+        } catch (_: Exception) { null } ?: return false
+        val latch = CountDownLatch(1)
+        var ok = false
+        var browser: MediaBrowser? = null
+        val main = Handler(Looper.getMainLooper())
+        main.post {
+            try {
+                browser = MediaBrowser(context, ComponentName(pkg, service.serviceInfo.name), object : MediaBrowser.ConnectionCallback() {
+                    override fun onConnected() {
+                        try {
+                            val controller = MediaController(context, browser!!.sessionToken)
+                            controller.transportControls.prepareFromSearch(query, Bundle())
+                            controller.transportControls.playFromSearch(query, Bundle())
+                            ok = true
+                        } catch (_: Exception) { }
+                        latch.countDown()
+                    }
+                    override fun onConnectionFailed() { latch.countDown() }
+                    override fun onConnectionSuspended() { latch.countDown() }
+                }, null)
+                browser?.connect()
+            } catch (_: Exception) { latch.countDown() }
+        }
+        latch.await(6, TimeUnit.SECONDS)
+        main.postDelayed({ runCatching { browser?.disconnect() } }, 4000)
+        return ok
     }
 
     /** Whether notification access (needed for background control) is on. */

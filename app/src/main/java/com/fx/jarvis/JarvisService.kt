@@ -162,10 +162,11 @@ class JarvisService : Service() {
                         while (ringBytes > 76800 && ring.size > 1) ringBytes -= ring.removeFirst().size
                         heard = wake.process(chunk) > 0.35f
                     }
+                    if (heard && listening) main.post { wakeScreen() }
                     if (heard && listening && brain.dfxReady && !useFallback) {
                         val preroll = java.io.ByteArrayOutputStream().also { out -> ring.forEach { out.write(it) } }.toByteArray()
                         main.post { bubble.show("Listening..."); bubble.setState(OrbState.LISTENING) }
-                        sentence = input.captureAfterWake(mic, preroll) { lvl -> main.post { bubble.level(lvl) } }
+                        sentence = try { input.captureAfterWake(mic, preroll) { lvl -> main.post { bubble.level(lvl) } } } catch (_: Exception) { null }
                     }
                 } finally {
                     mic.release()
@@ -186,6 +187,15 @@ class JarvisService : Service() {
                 main.post { listening = false; startInForeground("Error: ${e.message}") }
             }
         }.also { it.start() }
+    }
+
+    /** Turns the screen on so the orb is visible when Jarvis is woken by voice. */
+    @Suppress("DEPRECATION")
+    private fun wakeScreen() {
+        runCatching {
+            getSystemService(PowerManager::class.java).newWakeLock(
+                PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP, "jarvis:screen").acquire(10000)
+        }
     }
 
     /** Stops the wake-word loop and anything in progress so a new turn can start cleanly. */

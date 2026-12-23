@@ -119,6 +119,9 @@ class MainActivity : Activity() {
         status.text = if (brain.ready) "Tap Start, then say \"Hey Jarvis\""
         else if (Profile.isOwner(this)) "Open Settings to connect DFX"
         else "Hi ${Profile.name(this)}. Tap Start, then say \"Hey Jarvis\""
+        if (JarvisAccess.instance == null) {
+            status.text = status.text.toString() + "\n\nTurn on Allow screen lock in Settings (Accessibility). Without it the orb cannot appear over the lock screen, and Android may switch it off after an update."
+        }
     }
 
     private fun start() {
