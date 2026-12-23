@@ -74,6 +74,67 @@ class JarvisAccess : AccessibilityService() {
         }
     }
 
+    /** What the screen shows right now, as short text, so a failed switch can be diagnosed. */
+    fun dump(): String {
+        val seen = LinkedHashSet<String>()
+        for (r in roots()) {
+            val queue = ArrayDeque<AccessibilityNodeInfo>()
+            queue.add(r)
+            var guard = 0
+            while (queue.isNotEmpty() && guard++ < 800 && seen.size < 40) {
+                val n = queue.removeFirst()
+                val d = describe(n).trim()
+                if (d.isNotEmpty()) seen.add(d.take(40) + if (n.isCheckable) (if (n.isChecked) " [on]" else " [off]") else "")
+                for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
+            }
+        }
+        return seen.joinToString(" | ")
+    }
+
+    fun back() { performGlobalAction(GLOBAL_ACTION_BACK) }
+
+    /** Finds a row with this label on the current screen and flips the switch beside it. Blocking. */
+    fun tapSwitch(labels: List<String>, want: Boolean): Tap {
+        var row: AccessibilityNodeInfo? = null
+        for (attempt in 0 until 8) {
+            for (r in roots()) {
+                val queue = ArrayDeque<AccessibilityNodeInfo>()
+                queue.add(r)
+                var guard = 0
+                while (queue.isNotEmpty() && guard++ < 1500 && row == null) {
+                    val n = queue.removeFirst()
+                    val own = n.text?.toString()?.lowercase().orEmpty().ifEmpty { n.contentDescription?.toString()?.lowercase().orEmpty() }
+                    if (own.isNotEmpty() && labels.any { own == it || own.startsWith("$it ") || own.startsWith("$it,") }) row = n
+                    for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
+                }
+                if (row != null) break
+            }
+            if (row != null) break
+            Thread.sleep(500)
+        }
+        val label = row ?: return Tap.NOT_FOUND
+        // the switch sits in the same row: climb a few levels and take the first checkable node
+        var holder: AccessibilityNodeInfo? = label
+        var sw: AccessibilityNodeInfo? = null
+        var hops = 0
+        while (holder != null && hops < 5 && sw == null) {
+            val queue = ArrayDeque<AccessibilityNodeInfo>()
+            queue.add(holder)
+            var guard = 0
+            while (queue.isNotEmpty() && guard++ < 60 && sw == null) {
+                val n = queue.removeFirst()
+                if (n.isCheckable) sw = n
+                for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
+            }
+            holder = holder.parent; hops++
+        }
+        val target = sw ?: return Tap.NOT_FOUND
+        if (target.isChecked == want) return Tap.ALREADY
+        val ok = (if (target.isClickable) target else clickable(target) ?: clickable(label))?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+        Thread.sleep(500)
+        return if (ok) Tap.TAPPED else Tap.NOT_FOUND
+    }
+
     /** Blocking (sleeps): call from a worker thread. Opens Quick Settings, taps the tile if it is not already right, closes it. */
     fun tapTile(labels: List<String>, want: Boolean): Tap {
         performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)

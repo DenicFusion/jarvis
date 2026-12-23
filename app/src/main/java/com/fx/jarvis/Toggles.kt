@@ -16,16 +16,21 @@ import android.provider.Settings
  * accessibility service. It then reads the real state back and tells you what actually happened.
  */
 object Toggles {
-    private class Spec(val spoken: String, val labels: List<String>, val read: (Context) -> Boolean?, val panel: String)
+    private class Spec(val spoken: String, val labels: List<String>, val read: (Context) -> Boolean?, val panel: String, val extra: List<String> = emptyList())
+
+    class Result(val say: String, val detail: String = "")
+
+    private const val INTERNET_PANEL = "android.settings.panel.action.INTERNET_CONNECTIVITY"
+    private const val WIFI_PANEL = "android.settings.panel.action.WIFI"
 
     private fun globalInt(c: Context, key: String): Boolean? = try { Settings.Global.getInt(c.contentResolver, key) != 0 } catch (_: Exception) { null }
 
     private val specs = mapOf(
         "wifi" to Spec("Wi-Fi", listOf("wi-fi", "wifi", "wlan"),
             { c -> try { c.applicationContext.getSystemService(WifiManager::class.java).isWifiEnabled } catch (_: Exception) { null } },
-            Settings.ACTION_WIFI_SETTINGS),
+            Settings.ACTION_WIFI_SETTINGS, listOf(WIFI_PANEL, INTERNET_PANEL)),
         "bluetooth" to Spec("Bluetooth", listOf("bluetooth"), { c -> globalInt(c, "bluetooth_on") }, Settings.ACTION_BLUETOOTH_SETTINGS),
-        "mobile_data" to Spec("Mobile data", listOf("mobile data", "cellular data", "data"), { c -> globalInt(c, "mobile_data") }, Settings.ACTION_DATA_ROAMING_SETTINGS),
+        "mobile_data" to Spec("Mobile data", listOf("mobile data", "cellular data", "data"), { c -> globalInt(c, "mobile_data") }, Settings.ACTION_DATA_ROAMING_SETTINGS, listOf(INTERNET_PANEL, Settings.ACTION_WIRELESS_SETTINGS)),
         "airplane" to Spec("Airplane mode", listOf("airplane", "aeroplane", "flight"), { c -> globalInt(c, Settings.Global.AIRPLANE_MODE_ON) }, Settings.ACTION_AIRPLANE_MODE_SETTINGS),
         "hotspot" to Spec("Hotspot", listOf("hotspot", "tethering"), { null }, Settings.ACTION_WIRELESS_SETTINGS),
         "location" to Spec("Location", listOf("location", "gps"),
@@ -42,30 +47,50 @@ object Toggles {
 
     fun known(target: String) = target in specs || target in setOf("dnd", "silent", "vibrate")
 
-    /** Blocking. Run on a worker thread. Returns what Jarvis should say. */
-    fun run(context: Context, target: String, on: Boolean): String {
+    /** Blocking. Run on a worker thread. Returns what Jarvis should say, plus diagnostic detail if it failed. */
+    fun run(context: Context, target: String, on: Boolean): Result {
         when (target) {
-            "dnd" -> return dnd(context, on)
-            "silent", "vibrate" -> return ringer(context, target, on)
+            "dnd" -> return Result(dnd(context, on))
+            "silent", "vibrate" -> return Result(ringer(context, target, on))
         }
-        val spec = specs[target] ?: return "I can't switch that yet"
+        val spec = specs[target] ?: return Result("I can't switch that yet")
         val word = if (on) "on" else "off"
-        val before = spec.read(context)
-        if (before == on) return "${spec.spoken} is already $word"
+        if (spec.read(context) == on) return Result("${spec.spoken} is already $word")
 
         val access = JarvisAccess.instance
-        if (access == null || !access.canReadTiles()) return fallback(context, spec, word,
-            "To do this by voice, turn Jarvis's accessibility permission off and on again in Android settings so it can tap the switch")
+        if (access == null || !access.canReadTiles()) return Result(fallback(context, spec, word,
+            "To do this by voice, turn Jarvis's accessibility permission off and on again in Android settings so it can tap the switch"))
 
-        val found = access.tapTile(spec.labels, on)
-        if (found == JarvisAccess.Tap.NOT_FOUND) return fallback(context, spec, word, "I couldn't find the ${spec.spoken} switch in your quick settings")
-        Thread.sleep(1500)
-        val after = spec.read(context)
-        return when {
-            after == on -> "${spec.spoken} is now $word"
-            after == null -> "I tapped the ${spec.spoken} switch. Please check it is $word"
-            else -> "I tapped ${spec.spoken}, but it is still ${if (after) "on" else "off"}"
+        val log = StringBuilder()
+        fun verdict(): String? {
+            Thread.sleep(1400)
+            return when (spec.read(context)) {
+                on -> "${spec.spoken} is now $word"
+                null -> "I tapped the ${spec.spoken} switch. Please check it is $word"
+                else -> null
+            }
         }
+
+        // Route 1: the Quick Settings tile
+        val tile = access.tapTile(spec.labels, on)
+        log.append("Quick Settings: $tile. ")
+        if (tile == JarvisAccess.Tap.NOT_FOUND) log.append("Saw: ${access.dump().take(300)}. ")
+        if (tile == JarvisAccess.Tap.TAPPED) verdict()?.let { return Result(it) }
+
+        // Route 2: the system's own panels and settings pages, flipping the switch on them
+        for (action in spec.extra + spec.panel) {
+            try { context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) { continue }
+            Thread.sleep(1500)
+            val tap = access.tapSwitch(spec.labels, on)
+            log.append("${action.substringAfterLast('.')}: $tap. ")
+            if (tap == JarvisAccess.Tap.NOT_FOUND) log.append("Saw: ${access.dump().take(300)}. ")
+            val said = if (tap != JarvisAccess.Tap.NOT_FOUND) verdict() else null
+            access.back(); Thread.sleep(300)
+            if (said != null) { if (spec.read(context) == on) access.back(); return Result(said) }
+            if (tap == JarvisAccess.Tap.ALREADY && spec.read(context) == on) return Result("${spec.spoken} is now $word")
+        }
+        runCatching { context.startActivity(Intent(spec.panel).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        return Result("I couldn't switch ${spec.spoken} $word on this phone. I opened its settings so you can do it there", log.toString())
     }
 
     private fun fallback(context: Context, spec: Spec, word: String, why: String): String {

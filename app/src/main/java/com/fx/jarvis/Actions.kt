@@ -59,7 +59,9 @@ class Actions(private val context: Context, private val commands: Commands) {
         "navigate" -> navigate(a.s("destination"), a.s("mode"))
         "web_search" -> Outcome(commands.open(Intent(Intent.ACTION_WEB_SEARCH).putExtra(SearchManager.QUERY, a.s("query")), "Searching for ${a.s("query")}"), keepOpen = false)
         "settings" -> settings(a.s("target"))
-        "toggle" -> Outcome(Toggles.run(context, a.s("target"), a.b("on", true)), keepOpen = false)
+        "toggle" -> Toggles.run(context, a.s("target"), a.b("on", true)).let { r ->
+            Outcome(r.say, if (r.detail.isBlank()) r.say else r.say + "\n\n" + r.detail, keepOpen = false)
+        }
         "torch" -> Outcome(commands.run(if (a.b("on", true)) "turn on flashlight" else "turn off flashlight"), keepOpen = false)
         "volume" -> volume(a.s("dir"))
         "screenshot" -> Outcome(commands.run("take a screenshot"), keepOpen = false)
